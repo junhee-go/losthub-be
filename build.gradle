@@ -2,7 +2,7 @@ plugins {
     id 'java'
 }
 
-group = 'losthub'
+group = 'io.github.junheego.losthub'
 version = '1.0-SNAPSHOT'
 
 java {
@@ -16,6 +16,11 @@ repositories {
 }
 
 dependencies {
+    implementation 'org.eclipse.jetty:jetty-server:12.0.41'
+    implementation platform('com.fasterxml.jackson:jackson-bom:2.21.9')
+    implementation 'com.fasterxml.jackson.core:jackson-databind'
+    runtimeOnly 'org.slf4j:slf4j-simple:2.0.17'
+
     testImplementation platform('org.junit:junit-bom:5.10.0')
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
