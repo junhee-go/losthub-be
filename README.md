@@ -4,7 +4,9 @@
 
 ## 현재 상태
 
-저장소 초기 설정 단계입니다. 애플리케이션 서버, 데이터베이스, WebSocket, 이미지 저장소 및 Railway 실행 기능은 아직 구현되지 않았습니다.
+Spring 없이 Jetty로 동작하는 중앙 HTTP 서버 기반과 `GET /health` endpoint가 구현되어 있습니다. 서버는 JSON 응답과 공통 `404`, `405`, `500` 오류 응답을 제공합니다.
+
+MySQL 연결, 채팅 WebSocket, 오프라인 메시지 저장 및 Railway Bucket 이미지 저장 기능은 아직 구현되지 않았습니다.
 
 ## 기술 기준
 
@@ -17,6 +19,34 @@
 - 배포를 위한 Railway Railpack
 
 Docker, Dockerfile 및 Docker Compose는 사용하지 않습니다.
+
+## 로컬 실행
+
+JDK 17이 설치된 환경에서 Fat JAR를 빌드하고 실행합니다.
+
+```powershell
+.\gradlew.bat fatJar
+java -jar build\libs\losthub-be-all.jar
+```
+
+서버는 기본적으로 `0.0.0.0:8080`에서 요청을 수신합니다. 다른 포트를 사용하려면 실행 전에 `PORT` 환경변수를 설정합니다.
+
+```powershell
+$env:PORT = "8081"
+java -jar build\libs\losthub-be-all.jar
+```
+
+`PORT`는 `1`부터 `65535`까지의 정수여야 하며, 잘못된 값이면 서버가 시작되지 않습니다. 실행 후 다음 명령으로 상태를 확인할 수 있습니다.
+
+```powershell
+Invoke-RestMethod http://localhost:8081/health
+```
+
+정상 응답은 HTTP `200`과 다음 JSON입니다.
+
+```json
+{"status":"UP"}
+```
 
 ## 검증
 
@@ -46,12 +76,11 @@ Linux 또는 Railway에서는 다음 명령을 사용합니다.
 
 ## Railway 배포
 
-백엔드에 실제 서버 진입점과 `GET /health` endpoint가 구현된 후 Railway 배포를 활성화합니다.
-
-예정된 배포 설정은 다음과 같습니다.
+서버 진입점과 `GET /health` endpoint가 준비되어 있습니다. Railway 서비스에는 다음 값을 설정합니다.
 
 - 빌더: Railpack
 - JDK 환경변수: `RAILPACK_JDK_VERSION=17`
+- Build Command: `./gradlew fatJar`
 - Wait for CI: 활성화
 - Health Check 경로: `/health`
 - 실행 명령: `java -jar build/libs/losthub-be-all.jar`
