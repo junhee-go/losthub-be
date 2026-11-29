@@ -21,6 +21,8 @@ public final class ApplicationException extends RuntimeException {
         CHAT_ROOM_NOT_FOUND,
         /** 해당 채팅방의 참여자가 아니다. */
         CHAT_ROOM_ACCESS_DENIED,
+        /** 동일한 메시지 요청 ID를 다른 본문으로 재사용했다. */
+        MESSAGE_REQUEST_CONFLICT,
         /** 실제 인증 시스템이 아직 연결되지 않았다. */
         AUTHENTICATION_UNAVAILABLE
     }

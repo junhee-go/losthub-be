@@ -3,6 +3,7 @@ package io.github.junheego.losthub.router;
 import io.github.junheego.losthub.controller.HealthController;
 import io.github.junheego.losthub.controller.ChatRoomController;
 import io.github.junheego.losthub.controller.ChatHistoryController;
+import io.github.junheego.losthub.controller.ApplicationErrorMapper;
 import io.github.junheego.losthub.controller.JsonResponseWriter;
 import io.github.junheego.losthub.dto.ErrorResponse;
 import io.github.junheego.losthub.exception.ApplicationException;
@@ -88,19 +89,7 @@ public final class Router extends Handler.Abstract {
             route(request, response, callback);
         } catch (ApplicationException exception) {
             try {
-                int status = switch (exception.reason()) {
-                    case INVALID_REQUEST -> 400;
-                    case UNAUTHORIZED -> 401;
-                    case SELF_CHAT_NOT_ALLOWED, CHAT_ROOM_ACCESS_DENIED -> 403;
-                    case POST_NOT_FOUND, CHAT_ROOM_NOT_FOUND -> 404;
-                    case POST_NOT_ACTIVE -> 409;
-                    case AUTHENTICATION_UNAVAILABLE -> 503;
-                };
-                if (status == 401) {
-                    response.getHeaders().put(HttpHeader.WWW_AUTHENTICATE, "Bearer");
-                }
-                responseWriter.write(response, callback, status,
-                        new ErrorResponse(exception.reason().name(), exception.getMessage()));
+                ApplicationErrorMapper.write(response, callback, exception, responseWriter);
             } catch (Exception responseFailure) {
                 handleUnexpectedFailure(response, callback, responseFailure);
             }
