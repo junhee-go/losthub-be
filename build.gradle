@@ -19,10 +19,15 @@ dependencies {
     implementation 'org.eclipse.jetty:jetty-server:12.0.41'
     implementation platform('com.fasterxml.jackson:jackson-bom:2.21.9')
     implementation 'com.fasterxml.jackson.core:jackson-databind'
+    implementation 'com.zaxxer:HikariCP:7.1.0'
+    implementation 'org.flywaydb:flyway-core:13.12.2'
+    implementation 'org.flywaydb:flyway-mysql:13.12.2'
+    runtimeOnly 'com.mysql:mysql-connector-j:26.10.0'
     runtimeOnly 'org.slf4j:slf4j-simple:2.0.17'
 
     testImplementation platform('org.junit:junit-bom:5.10.0')
     testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'com.h2database:h2:2.5.252'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
@@ -42,6 +47,59 @@ tasks.named('test') {
     useJUnitPlatform()
 }
 
+def mergedRuntimeServicesDirectory = layout.buildDirectory.dir('generated/runtime-services')
+
+tasks.register('mergeRuntimeServiceFiles') {
+    group = 'build'
+    description = 'Merges runtime META-INF/services entries for the Fat JAR.'
+    dependsOn tasks.named('classes')
+    inputs.files(sourceSets.main.output, configurations.runtimeClasspath)
+    outputs.dir(mergedRuntimeServicesDirectory)
+
+    doLast {
+        File outputDirectory = mergedRuntimeServicesDirectory.get().asFile
+        project.delete(outputDirectory)
+        Map<String, Set<String>> serviceEntries = new TreeMap<>()
+
+        def collectServiceFile = { String path, File serviceFile ->
+            Set<String> lines = serviceEntries.computeIfAbsent(path) { new LinkedHashSet<>() }
+            serviceFile.eachLine('UTF-8') { line -> lines.add(line) }
+        }
+
+        sourceSets.main.output.files
+                .findAll(File::isDirectory)
+                .sort { it.absolutePath }
+                .each { directory ->
+                    fileTree(directory).matching { include 'META-INF/services/**' }.files
+                            .sort { it.absolutePath }
+                            .each { serviceFile ->
+                                String path = directory.toPath()
+                                        .relativize(serviceFile.toPath())
+                                        .toString()
+                                        .replace('\\', '/')
+                                collectServiceFile(path, serviceFile)
+                            }
+                }
+
+        configurations.runtimeClasspath.files
+                .findAll { it.name.endsWith('.jar') }
+                .sort { it.name }
+                .each { archive ->
+                    zipTree(archive).matching { include 'META-INF/services/**' }.visit { entry ->
+                        if (!entry.directory) {
+                            collectServiceFile(entry.relativePath.pathString, entry.file)
+                        }
+                    }
+                }
+
+        serviceEntries.each { path, lines ->
+            File mergedFile = new File(outputDirectory, path)
+            mergedFile.parentFile.mkdirs()
+            mergedFile.setText(lines.join(System.lineSeparator()) + System.lineSeparator(), 'UTF-8')
+        }
+    }
+}
+
 tasks.register('fatJar', Jar) {
     group = 'build'
     description = 'Builds a JAR containing all runtime dependencies.'
@@ -52,13 +110,18 @@ tasks.register('fatJar', Jar) {
         attributes 'Main-Class': 'io.github.junheego.losthub.LostHubServer'
     }
 
-    from sourceSets.main.output
-    dependsOn configurations.runtimeClasspath
-    from {
+    dependsOn tasks.named('mergeRuntimeServiceFiles')
+    from(sourceSets.main.output) {
+        exclude 'META-INF/services/**'
+    }
+    from({
         configurations.runtimeClasspath.collect { dependency ->
             dependency.isDirectory() ? dependency : zipTree(dependency)
         }
+    }) {
+        exclude 'META-INF/services/**'
     }
+    from mergedRuntimeServicesDirectory
 
     exclude 'META-INF/*.SF', 'META-INF/*.DSA', 'META-INF/*.RSA'
 }

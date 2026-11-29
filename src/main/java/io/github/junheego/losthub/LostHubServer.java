@@ -1,6 +1,8 @@
 package io.github.junheego.losthub;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.junheego.losthub.config.Database;
+import io.github.junheego.losthub.config.DatabaseConfig;
 import io.github.junheego.losthub.config.ServerConfig;
 import io.github.junheego.losthub.controller.HealthController;
 import io.github.junheego.losthub.controller.JsonResponseWriter;
@@ -10,8 +12,9 @@ import io.github.junheego.losthub.server.JettyServer;
 /**
  * LostHub 백엔드 서버의 실행 진입점이다.
  *
- * <p>환경변수에서 서버 설정을 읽고 HTTP 구성 요소를 조립한 뒤, 프로세스 종료 시 Jetty가
- * 정상 종료되도록 shutdown hook을 등록한다.</p>
+ * <p>환경변수에서 서버와 데이터베이스 설정을 읽고 Flyway 마이그레이션을 적용한 뒤 HTTP
+ * 구성 요소를 조립한다. 프로세스 종료 시 Jetty와 JDBC 연결 풀이 정상 종료되도록
+ * shutdown hook을 등록한다.</p>
  */
 public final class LostHubServer {
 
@@ -25,24 +28,42 @@ public final class LostHubServer {
      * @throws Exception 서버 시작 또는 대기 중 오류가 발생한 경우
      */
     public static void main(String[] args) throws Exception {
-        ServerConfig config = ServerConfig.fromEnvironment();
-        JsonResponseWriter responseWriter = new JsonResponseWriter(new ObjectMapper());
-        HealthController healthController = new HealthController(responseWriter);
-        Router router = new Router(healthController, responseWriter);
-        JettyServer server = new JettyServer(config, router);
+        ServerConfig serverConfig = ServerConfig.fromEnvironment();
+        DatabaseConfig databaseConfig = DatabaseConfig.fromEnvironment();
 
-        Thread shutdownHook = new Thread(() -> stopServer(server), "losthub-shutdown");
+        try (Database database = Database.open(databaseConfig)) {
+            JsonResponseWriter responseWriter = new JsonResponseWriter(new ObjectMapper());
+            HealthController healthController = new HealthController(responseWriter);
+            Router router = new Router(healthController, responseWriter);
+            JettyServer server = new JettyServer(serverConfig, router);
+            Thread shutdownHook = new Thread(
+                    () -> stopApplication(server, database),
+                    "losthub-shutdown"
+            );
+            boolean shutdownHookRegistered = false;
 
-        server.start();
-        Runtime.getRuntime().addShutdownHook(shutdownHook);
-        System.out.printf("LostHub server started on %s:%d%n", config.host(), server.localPort());
-
-        try {
-            server.join();
-        } finally {
-            removeShutdownHook(shutdownHook);
-            server.stop();
+            try {
+                server.start();
+                Runtime.getRuntime().addShutdownHook(shutdownHook);
+                shutdownHookRegistered = true;
+                System.out.printf(
+                        "LostHub server started on %s:%d%n",
+                        serverConfig.host(),
+                        server.localPort()
+                );
+                server.join();
+            } finally {
+                if (shutdownHookRegistered) {
+                    removeShutdownHook(shutdownHook);
+                }
+                server.stop();
+            }
         }
+    }
+
+    private static void stopApplication(JettyServer server, Database database) {
+        stopServer(server);
+        database.close();
     }
 
     private static void stopServer(JettyServer server) {
