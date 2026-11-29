@@ -32,7 +32,7 @@ WebSocket은 Authorization Bearer 헤더로 인증하며 URL 쿼리로 세션을
 
 V4 마이그레이션은 PENDING·READY·DELETING 메타데이터와 게시글별 슬롯 UNIQUE 제약을 생성하며 users/posts 테이블이 없어도 적용됩니다. 게시글 외래키는 해당 담당 테이블 확정 후 별도 마이그레이션으로 추가해야 합니다. V4 번호도 다른 담당자와 조율해야 합니다. 예약을 먼저 커밋하고 최종 저장 시 게시글·이미지 행을 잠근 동안 최대 30초 제한의 S3 쓰기를 수행하므로 완료·삭제 작업이 잠시 대기할 수 있습니다. 모든 게시글 변경 경로도 동일 게시글 행을 갱신하는 트랜잭션이어야 합니다.
 
-저장 실패 시 객체를 삭제하고, 삭제 실패나 프로세스 종료로 남은 예약은 DB 상태를 바탕으로 재시도합니다. 서버 시작 및 1분 간격으로 최대 30건씩 정리하며 PENDING은 15분 경과 후 정리합니다. READY는 정리 대상이 아닙니다. 저장소·DB 장애 중에는 예약이 슬롯을 차지할 수 있습니다. 최종 커밋 응답이 유실됐으면 정상 저장된 이미지가 있을 수 있으므로 재업로드 전에 목록을 확인해야 합니다. 실패 정리는 운영 DB/Bucket을 변경하는 작업이므로 테스트는 메모리 저장소·로컬 S3 대역·H2에만 실행합니다. 실제 Railway 전송·MySQL 잠금 검증은 아직 수행하지 않았습니다.
+저장 실패 시 객체를 삭제하고, 삭제 실패나 프로세스 종료로 남은 예약은 DB 상태를 바탕으로 재시도합니다. 서버 시작 및 1분 간격으로 최대 30건씩 정리하며 PENDING은 15분 경과 후 정리합니다. READY는 정리 대상이 아닙니다. 저장소·DB 장애 중에는 예약이 슬롯을 차지할 수 있습니다. 최종 커밋 응답이 유실됐으면 정상 저장된 이미지가 있을 수 있으므로 재업로드 전에 목록을 확인해야 합니다. 기본 테스트는 메모리 저장소·로컬 S3 대역·H2를 사용합니다. 실제 인프라 검증은 아래 선택 실행 작업으로 분리하며, 운영 MySQL에 접속하지 않습니다.
 
 ## 기술 기준
 
@@ -108,17 +108,48 @@ Linux 또는 Railway에서는 다음 명령을 사용합니다.
 
 생성된 Javadoc은 `build/docs/javadoc`에 저장됩니다.
 
+### 실제 MySQL·Bucket 선택 검증
+
+`test`와 `verifyLostHubBe`, 기본 CI에서는 실제 인프라 테스트를 제외합니다. 다음 작업은 명시적으로 실행할 때마다 다시 검증합니다. 로그인 구현 없이 테스트 전용 게시글·세션 fixture로 서비스와 저장소를 검증하므로 실제 로그인 연동 검증을 대신하지 않습니다.
+
+MySQL 검증에는 로컬 `mysqld.exe`가 필요합니다. 현재 검증 환경은 MySQL 9.6이며, Windows의 `--no-monitor` 옵션을 사용합니다.
+
+```powershell
+$env:LOSTHUB_TEST_MYSQLD = "C:\Program Files\MySQL\MySQL Server 9.6\bin\mysqld.exe"
+.\gradlew.bat mysqlIntegrationTest
+```
+
+기존 MySQL 서비스 대신 `127.0.0.1`의 임의 포트와 `build/integration/losthub-mysql-*` 임시 데이터 디렉터리로 독립 인스턴스를 시작합니다. 임시 비밀번호와 테스트별 스키마를 사용하고, 종료 시 자신이 시작한 프로세스와 임시 데이터를 정리합니다. 원격 DB 주소는 받지 않습니다. V1~V4 마이그레이션, 채팅방 중복 생성, 메시지 재시도·복구, 완료 처리와 메시지 저장 간 잠금, 이미지 동시 업로드 슬롯·DB 제약을 검증합니다. 실패 후 임시 데이터가 남으면 해당 테스트 프로세스가 종료되었는지 확인한 뒤 그 디렉터리만 정리합니다.
+
+Bucket 검증도 위의 독립 MySQL을 사용합니다. Railway Credentials의 `AWS_ENDPOINT_URL`, `AWS_DEFAULT_REGION`, `AWS_S3_BUCKET_NAME`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`를 실행 프로세스의 환경변수로 준비합니다. 필요한 Bucket에만 `AWS_S3_URL_STYLE=path`를 지정합니다. 실제 키를 명령어 기록·로그·파일·Git에 남기지 마세요.
+
+```powershell
+$env:LOSTHUB_TEST_BUCKET_WRITE = "YES"
+try {
+    .\gradlew.bat bucketIntegrationTest
+} finally {
+    Remove-Item Env:LOSTHUB_TEST_BUCKET_WRITE -ErrorAction SilentlyContinue
+    'AWS_ENDPOINT_URL','AWS_DEFAULT_REGION','AWS_S3_BUCKET_NAME',
+    'AWS_ACCESS_KEY_ID','AWS_SECRET_ACCESS_KEY','AWS_S3_URL_STYLE' |
+        ForEach-Object { Remove-Item "Env:$_" -ErrorAction SilentlyContinue }
+}
+```
+
+이 작업은 실제 Bucket에 요청을 보내므로 소량의 저장·전송 비용이 발생할 수 있습니다. 매 실행의 `integration-tests/losthub-<UUID>/` 아래에 자신이 만든 객체만 기록합니다. PNG/JPEG 업로드·조회와 업로드 직후 장애의 보상 삭제를 검증하고, `finally`에서 기록한 객체만 삭제한 뒤 HEAD 응답이 `404`인지 확인합니다. 기존 이미지는 조회·삭제하지 않습니다. 프로세스를 강제 종료하거나 네트워크 장애가 나면 정리가 보장되지 않으므로 해당 실행의 테스트 객체 잔존 여부를 확인해야 합니다.
+
+2026-11-29 검증 결과: 기본 테스트 90개, 독립 MySQL 9.6 테스트 3개, 실제 Railway Bucket 테스트 1개가 모두 통과했습니다. 테스트 객체 3개의 삭제 후 `404` 응답과 임시 MySQL 데이터 정리도 확인했습니다. 실제 로그인·운영 게시글 코드와 연결한 HTTP/WebSocket 종단 간 검증은 별도로 필요합니다.
+
 ## 데이터베이스 마이그레이션
 
 운영 스키마 변경 SQL은 `src/main/resources/db/migration`에 추가합니다. 파일명은 Flyway 규칙에 따라 `V<버전>__<설명>.sql` 형식을 사용하며, 이미 적용된 마이그레이션 파일은 수정하지 않고 다음 버전 파일을 추가합니다.
 
-애플리케이션은 시작할 때 아직 적용되지 않은 마이그레이션을 순서대로 실행합니다. 자동화 테스트는 Railway MySQL에 접속하지 않고 H2 인메모리 데이터베이스를 사용합니다.
+애플리케이션은 시작할 때 아직 적용되지 않은 마이그레이션을 순서대로 실행합니다. 기본 자동화 테스트는 H2 인메모리 데이터베이스를 사용하며, 선택 실행 MySQL 테스트도 독립 로컬 인스턴스만 사용합니다. 어떤 자동화 테스트도 Railway MySQL에 접속하지 않습니다.
 
 `V1__create_chat_rooms.sql`은 채팅방 테이블과 `(post_id, inquirer_id)` UNIQUE 제약을 생성합니다. `users`·`posts` 테이블을 생성하지 않으며, 해당 테이블이 없더라도 이 마이그레이션 자체는 적용 가능합니다. 두 테이블이 준비된 뒤 별도 버전 마이그레이션으로 외래키를 추가해야 합니다. 다른 담당자의 마이그레이션은 V1과 중복되지 않는 번호로 조율해야 합니다.
 
 게시글 조회는 합의한 `posts.id`, `posts.author_id`, `posts.status`, `posts.deleted_at`을 사용합니다. ID는 signed `BIGINT`와 Java `long`, 상태는 `ACTIVE`·`COMPLETED`, `deleted_at IS NULL`은 정상 게시글입니다. 게시글 상태 조회와 방 생성은 같은 트랜잭션에서 게시글 행을 잠근 채 실행합니다. 완료·삭제 갱신도 같은 게시글 행을 갱신하는 트랜잭션으로 수행해야 합니다.
 
-로그인 담당자는 `SessionResolver`에 서버 세션의 존재·만료·로그아웃 여부와 사용자 유효성을 검증하는 구현을 연결해야 합니다. 클라이언트가 보낸 사용자 ID를 인증 결과로 사용해서는 안 됩니다. 현재 테스트는 실제 운영 마이그레이션을 H2에 적용하고 테스트 전용 게시글 및 세션 fixture를 사용합니다. MySQL 고유의 잠금 동작은 별도 개발 DB에서 확인이 필요합니다.
+로그인 담당자는 `SessionResolver`에 서버 세션의 존재·만료·로그아웃 여부와 사용자 유효성을 검증하는 구현을 연결해야 합니다. 클라이언트가 보낸 사용자 ID를 인증 결과로 사용해서는 안 됩니다. 기본 테스트는 실제 운영 마이그레이션을 H2에 적용하고 테스트 전용 게시글 및 세션 fixture를 사용합니다. MySQL 고유의 잠금 동작은 `mysqlIntegrationTest`에서 독립 로컬 DB로 검증합니다.
 
 `V2__create_chat_messages.sql`은 메시지 테이블, 방별 ID 조회 인덱스, 채팅방 문의자 조회 인덱스를 추가합니다. 메시지는 채팅방 외래키로 연결하며, 발신자 사용자 외래키는 `users` 준비 후 별도 마이그레이션으로 추가해야 합니다. 메시지 본문은 빈 문자열·스페이스만 있는 값을 거부하고 최대 4,000자로 제한하며 생성 시각과 ID는 DB에서 생성합니다. 마지막 메시지는 가장 큰 메시지 ID를 기준으로 조회합니다. ID는 생성 순서 기준이며 트랜잭션 커밋 순서나 실시간 전달 순서를 보장하지 않습니다.
 
