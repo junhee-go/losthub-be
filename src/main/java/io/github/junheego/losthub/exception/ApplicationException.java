@@ -1,0 +1,46 @@
+package io.github.junheego.losthub.exception;
+
+/**
+ * 클라이언트에 공개할 수 있는 오류 사유와 메시지를 전달한다.
+ */
+public final class ApplicationException extends RuntimeException {
+
+    /** 애플리케이션에서 구분하는 요청 실패 사유다. */
+    public enum Reason {
+        /** 요청 값이 올바르지 않다. */
+        INVALID_REQUEST,
+        /** 유효한 로그인 세션이 필요하다. */
+        UNAUTHORIZED,
+        /** 게시글 작성자가 자신의 게시글에 문의했다. */
+        SELF_CHAT_NOT_ALLOWED,
+        /** 게시글이 존재하지 않는다. */
+        POST_NOT_FOUND,
+        /** 게시글 상태가 새 채팅방 생성을 허용하지 않는다. */
+        POST_NOT_ACTIVE,
+        /** 실제 인증 시스템이 아직 연결되지 않았다. */
+        AUTHENTICATION_UNAVAILABLE
+    }
+
+    /** 공통 HTTP 오류 응답으로 변환할 실패 사유다. */
+    private final Reason reason;
+
+    /**
+     * 공개 가능한 메시지와 실패 사유를 가진 예외를 생성한다.
+     *
+     * @param reason 요청 실패 사유
+     * @param message 비밀값을 포함하지 않는 사용자 안내 메시지
+     */
+    public ApplicationException(Reason reason, String message) {
+        super(message);
+        this.reason = java.util.Objects.requireNonNull(reason, "reason");
+    }
+
+    /**
+     * 공통 응답 매핑에서 사용할 실패 사유를 반환한다.
+     *
+     * @return 요청 실패 사유
+     */
+    public Reason reason() {
+        return reason;
+    }
+}

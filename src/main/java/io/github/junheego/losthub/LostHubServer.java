@@ -5,9 +5,14 @@ import io.github.junheego.losthub.config.Database;
 import io.github.junheego.losthub.config.DatabaseConfig;
 import io.github.junheego.losthub.config.ServerConfig;
 import io.github.junheego.losthub.controller.HealthController;
+import io.github.junheego.losthub.controller.ChatRoomController;
 import io.github.junheego.losthub.controller.JsonResponseWriter;
 import io.github.junheego.losthub.router.Router;
 import io.github.junheego.losthub.server.JettyServer;
+import io.github.junheego.losthub.repository.ChatRoomRepository;
+import io.github.junheego.losthub.repository.PostChatRepository;
+import io.github.junheego.losthub.service.ChatRoomService;
+import io.github.junheego.losthub.session.SessionResolver;
 
 /**
  * LostHub 백엔드 서버의 실행 진입점이다.
@@ -34,7 +39,12 @@ public final class LostHubServer {
         try (Database database = Database.open(databaseConfig)) {
             JsonResponseWriter responseWriter = new JsonResponseWriter(new ObjectMapper());
             HealthController healthController = new HealthController(responseWriter);
-            Router router = new Router(healthController, responseWriter);
+            ChatRoomService chatRoomService = new ChatRoomService(
+                    database.dataSource(), SessionResolver.unavailable(),
+                    new PostChatRepository(), new ChatRoomRepository()
+            );
+            ChatRoomController chatRoomController = new ChatRoomController(chatRoomService, responseWriter);
+            Router router = new Router(healthController, responseWriter, chatRoomController);
             JettyServer server = new JettyServer(serverConfig, router);
             Thread shutdownHook = new Thread(
                     () -> stopApplication(server, database),

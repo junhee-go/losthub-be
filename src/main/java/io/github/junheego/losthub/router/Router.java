@@ -1,8 +1,10 @@
 package io.github.junheego.losthub.router;
 
 import io.github.junheego.losthub.controller.HealthController;
+import io.github.junheego.losthub.controller.ChatRoomController;
 import io.github.junheego.losthub.controller.JsonResponseWriter;
 import io.github.junheego.losthub.dto.ErrorResponse;
+import io.github.junheego.losthub.exception.ApplicationException;
 import org.eclipse.jetty.http.HttpHeader;
 import org.eclipse.jetty.http.HttpMethod;
 import org.eclipse.jetty.http.HttpStatus;
@@ -12,19 +14,23 @@ import org.eclipse.jetty.server.Response;
 import org.eclipse.jetty.util.Callback;
 
 import java.util.Objects;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * HTTP method와 path를 기준으로 요청을 controller에 전달한다.
  *
- * <p>현재는 {@code GET /health}만 controller에 연결하며, 미지원 method와 존재하지 않는 path를
+ * <p>상태 확인과 채팅방 요청을 controller에 연결하며, 미지원 method와 존재하지 않는 path를
  * 일관된 JSON 오류 응답으로 변환한다.</p>
  */
-public final class Router extends Handler.Abstract.NonBlocking {
+public final class Router extends Handler.Abstract {
 
     private static final String HEALTH_PATH = "/health";
+    private static final Pattern CHAT_ROOM_PATH = Pattern.compile("/posts/([^/]+)/chat-room");
 
     private final HealthController healthController;
     private final JsonResponseWriter responseWriter;
+    private final ChatRoomController chatRoomController;
 
     /**
      * 상태 확인 controller와 공통 JSON writer를 사용하는 router를 생성한다.
@@ -34,8 +40,21 @@ public final class Router extends Handler.Abstract.NonBlocking {
      * @throws NullPointerException controller 또는 writer가 {@code null}인 경우
      */
     public Router(HealthController healthController, JsonResponseWriter responseWriter) {
+        this(healthController, responseWriter, null);
+    }
+
+    /**
+     * 상태 확인과 JDBC 채팅방 요청을 처리하는 blocking router를 생성한다.
+     *
+     * @param healthController 상태 확인 controller
+     * @param responseWriter 공통 JSON 응답 writer
+     * @param chatRoomController 채팅방 controller, {@code null}이면 상태 확인 경로만 연결
+     */
+    public Router(HealthController healthController, JsonResponseWriter responseWriter,
+                  ChatRoomController chatRoomController) {
         this.healthController = Objects.requireNonNull(healthController, "healthController");
         this.responseWriter = Objects.requireNonNull(responseWriter, "responseWriter");
+        this.chatRoomController = chatRoomController;
     }
 
     /**
@@ -50,6 +69,24 @@ public final class Router extends Handler.Abstract.NonBlocking {
     public boolean handle(Request request, Response response, Callback callback) {
         try {
             route(request, response, callback);
+        } catch (ApplicationException exception) {
+            try {
+                int status = switch (exception.reason()) {
+                    case INVALID_REQUEST -> 400;
+                    case UNAUTHORIZED -> 401;
+                    case SELF_CHAT_NOT_ALLOWED -> 403;
+                    case POST_NOT_FOUND -> 404;
+                    case POST_NOT_ACTIVE -> 409;
+                    case AUTHENTICATION_UNAVAILABLE -> 503;
+                };
+                if (status == 401) {
+                    response.getHeaders().put(HttpHeader.WWW_AUTHENTICATE, "Bearer");
+                }
+                responseWriter.write(response, callback, status,
+                        new ErrorResponse(exception.reason().name(), exception.getMessage()));
+            } catch (Exception responseFailure) {
+                handleUnexpectedFailure(response, callback, responseFailure);
+            }
         } catch (Exception exception) {
             handleUnexpectedFailure(response, callback, exception);
         }
@@ -58,6 +95,15 @@ public final class Router extends Handler.Abstract.NonBlocking {
 
     private void route(Request request, Response response, Callback callback) throws Exception {
         String path = Request.getPathInContext(request);
+        Matcher chatRoomPath = CHAT_ROOM_PATH.matcher(path);
+        if (chatRoomController != null && chatRoomPath.matches()) {
+            if (!HttpMethod.POST.is(request.getMethod())) {
+                writeMethodNotAllowed(response, callback, HttpMethod.POST);
+                return;
+            }
+            chatRoomController.openRoom(request, response, callback, chatRoomPath.group(1));
+            return;
+        }
         if (!HEALTH_PATH.equals(path)) {
             responseWriter.write(
                     response,
@@ -69,17 +115,18 @@ public final class Router extends Handler.Abstract.NonBlocking {
         }
 
         if (!HttpMethod.GET.is(request.getMethod())) {
-            response.getHeaders().put(HttpHeader.ALLOW, HttpMethod.GET.asString());
-            responseWriter.write(
-                    response,
-                    callback,
-                    HttpStatus.METHOD_NOT_ALLOWED_405,
-                    new ErrorResponse("METHOD_NOT_ALLOWED", "허용되지 않은 HTTP method입니다.")
-            );
+            writeMethodNotAllowed(response, callback, HttpMethod.GET);
             return;
         }
 
         healthController.getHealth(response, callback);
+    }
+
+    private void writeMethodNotAllowed(Response response, Callback callback, HttpMethod allowed)
+            throws Exception {
+        response.getHeaders().put(HttpHeader.ALLOW, allowed.asString());
+        responseWriter.write(response, callback, HttpStatus.METHOD_NOT_ALLOWED_405,
+                new ErrorResponse("METHOD_NOT_ALLOWED", "허용되지 않은 HTTP method입니다."));
     }
 
     private void handleUnexpectedFailure(Response response, Callback callback, Exception failure) {
