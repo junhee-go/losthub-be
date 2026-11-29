@@ -15,6 +15,8 @@ import io.github.junheego.losthub.repository.ChatHistoryRepository;
 import io.github.junheego.losthub.repository.PostChatRepository;
 import io.github.junheego.losthub.service.ChatRoomService;
 import io.github.junheego.losthub.service.ChatHistoryService;
+import io.github.junheego.losthub.service.ChatMessageService;
+import io.github.junheego.losthub.websocket.ChatWebSocketHandler;
 import io.github.junheego.losthub.session.SessionResolver;
 
 /**
@@ -40,7 +42,8 @@ public final class LostHubServer {
         DatabaseConfig databaseConfig = DatabaseConfig.fromEnvironment();
 
         try (Database database = Database.open(databaseConfig)) {
-            JsonResponseWriter responseWriter = new JsonResponseWriter(new ObjectMapper());
+            ObjectMapper objectMapper = new ObjectMapper();
+            JsonResponseWriter responseWriter = new JsonResponseWriter(objectMapper);
             HealthController healthController = new HealthController(responseWriter);
             SessionResolver sessionResolver = SessionResolver.unavailable();
             ChatRoomService chatRoomService = new ChatRoomService(
@@ -53,7 +56,10 @@ public final class LostHubServer {
             );
             ChatHistoryController chatHistoryController = new ChatHistoryController(chatHistoryService, responseWriter);
             Router router = new Router(healthController, responseWriter, chatRoomController, chatHistoryController);
-            JettyServer server = new JettyServer(serverConfig, router);
+            ChatWebSocketHandler chatWebSocket = new ChatWebSocketHandler(
+                    new ChatMessageService(database.dataSource(), sessionResolver), objectMapper, responseWriter
+            );
+            JettyServer server = new JettyServer(serverConfig, router, chatWebSocket);
             Thread shutdownHook = new Thread(
                     () -> stopApplication(server, database),
                     "losthub-shutdown"

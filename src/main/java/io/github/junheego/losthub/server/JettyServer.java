@@ -1,9 +1,12 @@
 package io.github.junheego.losthub.server;
 
 import io.github.junheego.losthub.config.ServerConfig;
+import io.github.junheego.losthub.websocket.ChatWebSocketHandler;
 import org.eclipse.jetty.server.Handler;
 import org.eclipse.jetty.server.Server;
 import org.eclipse.jetty.server.ServerConnector;
+import org.eclipse.jetty.websocket.server.WebSocketUpgradeHandler;
+import org.eclipse.jetty.util.thread.Invocable;
 
 import java.time.Duration;
 import java.util.Objects;
@@ -20,6 +23,7 @@ public final class JettyServer implements AutoCloseable {
 
     private final Server server;
     private final ServerConnector connector;
+    private final ChatWebSocketHandler chatWebSocket;
 
     /**
      * 지정된 설정과 최상위 HTTP handler로 Jetty 서버를 구성한다.
@@ -29,12 +33,34 @@ public final class JettyServer implements AutoCloseable {
      * @throws NullPointerException 설정 또는 handler가 {@code null}인 경우
      */
     public JettyServer(ServerConfig config, Handler handler) {
+        this(config, handler, null);
+    }
+
+    /**
+     * HTTP와 선택적 채팅 WebSocket을 함께 구성한다.
+     * @param config 바인딩 설정
+     * @param handler HTTP router
+     * @param chatWebSocket 방별 WebSocket 처리기, 미사용이면 {@code null}
+     */
+    public JettyServer(ServerConfig config, Handler handler, ChatWebSocketHandler chatWebSocket) {
         Objects.requireNonNull(config, "config");
         Objects.requireNonNull(handler, "handler");
 
         server = new Server();
         server.setStopTimeout(STOP_TIMEOUT_MILLIS);
-        server.setHandler(handler);
+        this.chatWebSocket = chatWebSocket;
+        if (chatWebSocket == null) {
+            server.setHandler(handler);
+        } else {
+            var upgrades = WebSocketUpgradeHandler.from(server, container -> {
+                container.setInvocationType(Invocable.InvocationType.BLOCKING);
+                container.setMaxTextMessageSize(32_768);
+                container.setIdleTimeout(Duration.ofMinutes(5));
+                container.addMapping("/ws/chat-rooms/*", chatWebSocket);
+            });
+            upgrades.setHandler(handler);
+            server.setHandler(upgrades);
+        }
 
         connector = new ServerConnector(server);
         connector.setHost(config.host());
@@ -66,6 +92,9 @@ public final class JettyServer implements AutoCloseable {
      * @throws Exception Jetty 종료 처리에 실패한 경우
      */
     public void stop() throws Exception {
+        if (chatWebSocket != null) {
+            chatWebSocket.close();
+        }
         if (!server.isStopped() && !server.isStopping()) {
             server.stop();
         }
