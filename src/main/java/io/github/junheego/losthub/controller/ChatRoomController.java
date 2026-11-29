@@ -1,13 +1,10 @@
 package io.github.junheego.losthub.controller;
 
-import io.github.junheego.losthub.exception.ApplicationException;
 import io.github.junheego.losthub.service.ChatRoomService;
-import org.eclipse.jetty.http.HttpHeader;
 import org.eclipse.jetty.server.Request;
 import org.eclipse.jetty.server.Response;
 import org.eclipse.jetty.util.Callback;
 
-import java.util.List;
 import java.util.Objects;
 
 /**
@@ -40,25 +37,8 @@ public final class ChatRoomController {
      */
     public void openRoom(Request request, Response response, Callback callback, String rawPostId)
             throws Exception {
-        List<String> headers = request.getHeaders().getValuesList(HttpHeader.AUTHORIZATION);
-        String sessionId = null;
-        if (headers.size() == 1) {
-            String header = headers.get(0);
-            if (header.regionMatches(true, 0, "Bearer ", 0, 7)) {
-                sessionId = header.substring(7);
-            }
-        }
-        final long postId;
-        try {
-            if (!rawPostId.matches("[0-9]{1,19}")) {
-                throw new NumberFormatException();
-            }
-            postId = Long.parseLong(rawPostId);
-        } catch (NumberFormatException failure) {
-            throw new ApplicationException(
-                    ApplicationException.Reason.INVALID_REQUEST, "게시글 ID는 유효한 정수여야 합니다."
-            );
-        }
+        String sessionId = ChatRequestValues.sessionId(request);
+        long postId = ChatRequestValues.positiveId(rawPostId);
         ChatRoomService.OpenResult result = service.openRoom(sessionId, postId);
         responseWriter.write(response, callback, result.created() ? 201 : 200, result.room());
     }
