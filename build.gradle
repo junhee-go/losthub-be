@@ -17,6 +17,7 @@ repositories {
 
 dependencies {
     implementation 'org.eclipse.jetty:jetty-server:12.0.41'
+    implementation 'org.eclipse.jetty.websocket:jetty-websocket-jetty-server:12.0.41'
     implementation platform('com.fasterxml.jackson:jackson-bom:2.21.9')
     implementation 'com.fasterxml.jackson.core:jackson-databind'
     implementation 'com.zaxxer:HikariCP:7.1.0'

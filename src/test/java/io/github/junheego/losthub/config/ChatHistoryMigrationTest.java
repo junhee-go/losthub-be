@@ -23,7 +23,7 @@ class ChatHistoryMigrationTest {
                 statement.execute("INSERT INTO chat_rooms (id, post_id, inquirer_id) VALUES (42, 10, 2)");
             }
 
-            var flyway = Flyway.configure().dataSource(dataSource).locations("classpath:db/migration").load();
+            var flyway = Flyway.configure().dataSource(dataSource).locations("classpath:db/migration").target("2").load();
             assertEquals(1, flyway.migrate().migrationsExecuted);
             assertEquals("2", flyway.info().current().getVersion().getVersion());
             assertEquals(0, flyway.migrate().migrationsExecuted);

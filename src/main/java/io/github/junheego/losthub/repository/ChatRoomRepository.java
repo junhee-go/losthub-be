@@ -18,6 +18,25 @@ public final class ChatRoomRepository {
     }
 
     /**
+     * 방 ID로 저장된 채팅방을 조회한다.
+     * @param connection 서비스 소유 연결
+     * @param roomId 방 ID
+     * @param lock 최신 상태 조회와 행 잠금이 필요하면 참
+     * @return 채팅방, 없으면 빈 값
+     * @throws SQLException 조회 실패 시
+     */
+    public Optional<ChatRoom> findById(Connection connection, long roomId, boolean lock) throws SQLException {
+        String sql = "SELECT id, post_id, inquirer_id, created_at FROM chat_rooms WHERE id = ?"
+                + (lock ? " FOR UPDATE" : "");
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setLong(1, roomId);
+            try (ResultSet result = statement.executeQuery()) {
+                return result.next() ? Optional.of(mapRoom(result)) : Optional.empty();
+            }
+        }
+    }
+
+    /**
      * 게시글과 문의자 조합의 기존 방을 최신 커밋 상태 기준으로 잠금 조회한다.
      *
      * @param connection 서비스가 소유하는 트랜잭션 연결
