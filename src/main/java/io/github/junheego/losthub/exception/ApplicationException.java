@@ -17,6 +17,10 @@ public final class ApplicationException extends RuntimeException {
         POST_NOT_FOUND,
         /** 게시글 상태가 새 채팅방 생성을 허용하지 않는다. */
         POST_NOT_ACTIVE,
+        /** 채팅방이 존재하지 않는다. */
+        CHAT_ROOM_NOT_FOUND,
+        /** 해당 채팅방의 참여자가 아니다. */
+        CHAT_ROOM_ACCESS_DENIED,
         /** 실제 인증 시스템이 아직 연결되지 않았다. */
         AUTHENTICATION_UNAVAILABLE
     }

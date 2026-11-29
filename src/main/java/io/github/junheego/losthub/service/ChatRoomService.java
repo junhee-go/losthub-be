@@ -13,7 +13,6 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.OptionalLong;
 
 import static io.github.junheego.losthub.exception.ApplicationException.Reason.*;
 
@@ -23,7 +22,7 @@ import static io.github.junheego.losthub.exception.ApplicationException.Reason.*
 public final class ChatRoomService {
 
     private final DataSource dataSource;
-    private final SessionResolver sessionResolver;
+    private final SessionAuthenticationService authentication;
     private final PostChatRepository posts;
     private final ChatRoomRepository rooms;
 
@@ -38,7 +37,7 @@ public final class ChatRoomService {
     public ChatRoomService(DataSource dataSource, SessionResolver sessionResolver,
                            PostChatRepository posts, ChatRoomRepository rooms) {
         this.dataSource = Objects.requireNonNull(dataSource, "dataSource");
-        this.sessionResolver = Objects.requireNonNull(sessionResolver, "sessionResolver");
+        this.authentication = new SessionAuthenticationService(sessionResolver);
         this.posts = Objects.requireNonNull(posts, "posts");
         this.rooms = Objects.requireNonNull(rooms, "rooms");
     }
@@ -56,7 +55,7 @@ public final class ChatRoomService {
      * @throws SQLException 데이터베이스 연결·조회·쓰기·커밋에 실패한 경우
      */
     public OpenResult openRoom(String sessionId, long postId) throws SQLException {
-        long inquirerId = authenticate(sessionId);
+        long inquirerId = authentication.requireUserId(sessionId);
         if (postId <= 0) {
             throw new ApplicationException(INVALID_REQUEST, "게시글 ID는 양수여야 합니다.");
         }
@@ -94,17 +93,6 @@ public final class ChatRoomService {
                 throw failure;
             }
         }
-    }
-
-    private long authenticate(String sessionId) {
-        if (sessionId == null || !sessionId.matches("[A-Za-z0-9._~+/-]{1,512}={0,2}")) {
-            throw new ApplicationException(UNAUTHORIZED, "유효한 로그인 세션이 필요합니다.");
-        }
-        OptionalLong userId = sessionResolver.resolveUserId(sessionId);
-        if (userId.isEmpty() || userId.getAsLong() <= 0) {
-            throw new ApplicationException(UNAUTHORIZED, "유효한 로그인 세션이 필요합니다.");
-        }
-        return userId.getAsLong();
     }
 
     /**
