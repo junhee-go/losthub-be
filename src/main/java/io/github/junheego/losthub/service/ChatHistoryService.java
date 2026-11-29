@@ -3,6 +3,7 @@ package io.github.junheego.losthub.service;
 import io.github.junheego.losthub.domain.ChatMessage;
 import io.github.junheego.losthub.domain.ChatRoomOverview;
 import io.github.junheego.losthub.dto.ChatMessagePageResponse;
+import io.github.junheego.losthub.dto.ChatMessageRecoveryResponse;
 import io.github.junheego.losthub.dto.ChatMessageResponse;
 import io.github.junheego.losthub.dto.ChatRoomPageResponse;
 import io.github.junheego.losthub.dto.ChatRoomResponse;
@@ -15,6 +16,7 @@ import javax.sql.DataSource;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.Objects;
+import java.util.List;
 
 /** 인증과 참여 권한을 확인해 채팅방 목록과 기존 메시지 페이지를 제공한다. */
 public final class ChatHistoryService {
@@ -81,6 +83,41 @@ public final class ChatHistoryService {
         if (roomId <= 0) {
             throw invalidPage();
         }
+        var page = readMessages(userId, roomId, beforeMessageId, limit, false);
+        Long next = page.hasMore() ? page.messages().get(page.messages().size() - 1).messageId() : null;
+        return new ChatMessagePageResponse(page.messages(), next, page.hasMore(), page.readOnly());
+    }
+
+    /**
+     * 마지막으로 복구한 ID 이후의 저장 메시지를 오름차순으로 반환한다.
+     *
+     * <p>방 참여 권한과 조회는 동일한 repeatable-read 트랜잭션에서 검사한다. 완료·삭제 후에도
+     * 기록을 반환하며 읽음·전달 상태를 변경하지 않는다. 빈 결과의 커서는 요청 값을 유지한다.
+     * 클라이언트는 페이지 전체를 보관한 뒤 이 응답의 커서만 전진시켜야 한다. 순서가 바뀔 수 있는
+     * WebSocket 수신 ID의 최댓값을 복구 커서로 사용해서는 안 된다.</p>
+     * @param sessionId 비밀 서버 세션 ID
+     * @param roomId 양수 방 ID
+     * @param afterMessageId 배타적 복구 커서, 최초 전체 복구는 0
+     * @param limit 1부터 100까지의 페이지 크기
+     * @return 저장된 메시지와 다음 복구 커서 및 읽기 전용 여부
+     * @throws ApplicationException 인증·입력·참여 권한 검사 실패 시
+     * @throws SQLException DB 조회 또는 트랜잭션 처리 실패 시
+     */
+    public ChatMessageRecoveryResponse recoverMessages(String sessionId, long roomId, long afterMessageId, int limit)
+            throws SQLException {
+        long userId = authentication.requireUserId(sessionId);
+        if (roomId <= 0 || afterMessageId < 0) {
+            throw invalidPage();
+        }
+        validatePage(null, limit);
+        var page = readMessages(userId, roomId, afterMessageId, limit, true);
+        long next = page.messages().isEmpty() ? afterMessageId
+                : page.messages().get(page.messages().size() - 1).messageId();
+        return new ChatMessageRecoveryResponse(page.messages(), next, page.hasMore(), page.readOnly());
+    }
+
+    private MessageSlice readMessages(long userId, long roomId, Long cursor, int limit, boolean ascending)
+            throws SQLException {
         try (Connection connection = dataSource.getConnection()) {
             connection.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
             connection.setAutoCommit(false);
@@ -92,11 +129,11 @@ public final class ChatHistoryService {
                     throw new ApplicationException(ApplicationException.Reason.CHAT_ROOM_ACCESS_DENIED,
                             "참여한 채팅방만 조회할 수 있습니다.");
                 }
-                var found = repository.findMessages(connection, roomId, beforeMessageId, limit + 1);
+                var found = ascending ? repository.findMessagesAfter(connection, roomId, cursor, limit + 1)
+                        : repository.findMessages(connection, roomId, cursor, limit + 1);
                 boolean hasMore = found.size() > limit;
                 var messages = found.stream().limit(limit).map(ChatHistoryService::messageResponse).toList();
-                Long next = hasMore ? messages.get(messages.size() - 1).messageId() : null;
-                var response = new ChatMessagePageResponse(messages, next, hasMore, room.readOnly());
+                var response = new MessageSlice(messages, hasMore, room.readOnly());
                 connection.commit();
                 return response;
             } catch (SQLException | RuntimeException failure) {
@@ -110,6 +147,9 @@ public final class ChatHistoryService {
         }
     }
 
+    private record MessageSlice(List<ChatMessageResponse> messages, boolean hasMore, boolean readOnly) {
+    }
+
     private static void validatePage(Long cursor, int limit) {
         if (limit < 1 || limit > 100 || (cursor != null && cursor <= 0)) {
             throw invalidPage();
@@ -118,7 +158,7 @@ public final class ChatHistoryService {
 
     private static ApplicationException invalidPage() {
         return new ApplicationException(ApplicationException.Reason.INVALID_REQUEST,
-                "ID는 양수여야 하고 limit은 1부터 100까지여야 합니다.");
+                "방 ID와 과거 조회 커서는 양수, 복구 커서는 0 이상이어야 하며 limit은 1부터 100까지여야 합니다.");
     }
 
     private static ChatRoomResponse roomResponse(ChatRoomOverview view) {
