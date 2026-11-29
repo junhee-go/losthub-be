@@ -5,6 +5,7 @@ import io.github.junheego.losthub.controller.ChatRoomController;
 import io.github.junheego.losthub.controller.ChatHistoryController;
 import io.github.junheego.losthub.controller.ApplicationErrorMapper;
 import io.github.junheego.losthub.controller.JsonResponseWriter;
+import io.github.junheego.losthub.controller.PostImageController;
 import io.github.junheego.losthub.dto.ErrorResponse;
 import io.github.junheego.losthub.exception.ApplicationException;
 import org.eclipse.jetty.http.HttpHeader;
@@ -31,11 +32,13 @@ public final class Router extends Handler.Abstract {
     private static final Pattern CHAT_ROOM_PATH = Pattern.compile("/posts/([^/]+)/chat-room");
     private static final String CHAT_ROOMS_PATH = "/chat-rooms";
     private static final Pattern CHAT_MESSAGES_PATH = Pattern.compile("/chat-rooms/([^/]+)/messages");
+    private static final Pattern POST_IMAGES_PATH = Pattern.compile("/posts/([^/]+)/images(?:/([^/]+))?");
 
     private final HealthController healthController;
     private final JsonResponseWriter responseWriter;
     private final ChatRoomController chatRoomController;
     private final ChatHistoryController chatHistoryController;
+    private final PostImageController postImageController;
 
     /**
      * 상태 확인 controller와 공통 JSON writer를 사용하는 router를 생성한다.
@@ -69,10 +72,25 @@ public final class Router extends Handler.Abstract {
      */
     public Router(HealthController healthController, JsonResponseWriter responseWriter,
                   ChatRoomController chatRoomController, ChatHistoryController chatHistoryController) {
+        this(healthController, responseWriter, chatRoomController, chatHistoryController, null);
+    }
+
+    /**
+     * 기존 채팅 경로와 게시글 이미지 경로를 함께 구성한다.
+     * @param healthController 상태 확인 controller
+     * @param responseWriter 공통 JSON writer
+     * @param chatRoomController 채팅방 생성, 미연결이면 null
+     * @param chatHistoryController 채팅 조회, 미연결이면 null
+     * @param postImageController 이미지 처리, 미연결이면 null
+     */
+    public Router(HealthController healthController, JsonResponseWriter responseWriter,
+                  ChatRoomController chatRoomController, ChatHistoryController chatHistoryController,
+                  PostImageController postImageController) {
         this.healthController = Objects.requireNonNull(healthController, "healthController");
         this.responseWriter = Objects.requireNonNull(responseWriter, "responseWriter");
         this.chatRoomController = chatRoomController;
         this.chatHistoryController = chatHistoryController;
+        this.postImageController = postImageController;
     }
 
     /**
@@ -101,6 +119,17 @@ public final class Router extends Handler.Abstract {
 
     private void route(Request request, Response response, Callback callback) throws Exception {
         String path = Request.getPathInContext(request);
+        Matcher imagePath = POST_IMAGES_PATH.matcher(path);
+        if (postImageController != null && imagePath.matches()) {
+            boolean collection = imagePath.group(2) == null;
+            if (!HttpMethod.GET.is(request.getMethod()) && !(collection && HttpMethod.POST.is(request.getMethod()))) {
+                response.getHeaders().put(HttpHeader.ALLOW, collection ? "GET, POST" : "GET");
+                responseWriter.write(response, callback, 405, new ErrorResponse("METHOD_NOT_ALLOWED", "허용되지 않은 HTTP method입니다."));
+                return;
+            }
+            postImageController.handle(request, response, callback, imagePath.group(1), imagePath.group(2));
+            return;
+        }
         Matcher messagesPath = CHAT_MESSAGES_PATH.matcher(path);
         if (chatHistoryController != null && (CHAT_ROOMS_PATH.equals(path) || messagesPath.matches())) {
             if (!HttpMethod.GET.is(request.getMethod())) {
