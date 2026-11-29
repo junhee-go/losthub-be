@@ -23,6 +23,11 @@ dependencies {
     implementation 'com.zaxxer:HikariCP:7.1.0'
     implementation 'org.flywaydb:flyway-core:13.12.2'
     implementation 'org.flywaydb:flyway-mysql:13.12.2'
+    implementation('software.amazon.awssdk:s3:2.59.11') {
+        exclude group: 'software.amazon.awssdk', module: 'apache-client'
+        exclude group: 'software.amazon.awssdk', module: 'netty-nio-client'
+    }
+    implementation 'software.amazon.awssdk:url-connection-client:2.59.11'
     runtimeOnly 'com.mysql:mysql-connector-j:26.10.0'
     runtimeOnly 'org.slf4j:slf4j-simple:2.0.17'
 
