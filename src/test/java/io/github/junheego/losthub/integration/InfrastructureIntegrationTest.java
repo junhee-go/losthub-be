@@ -41,10 +41,15 @@ class InfrastructureIntegrationTest {
     @BeforeEach void schema() throws Exception {
         source = mysql.schema();
         var flyway = Flyway.configure().dataSource(source).locations("classpath:db/migration").load();
-        assertEquals(4, flyway.migrate().migrationsExecuted);
+        assertEquals(5, flyway.migrate().migrationsExecuted);
+        assertEquals("5", flyway.info().current().getVersion().getVersion());
         assertEquals(0, flyway.migrate().migrationsExecuted);
-        execute("CREATE TABLE posts(id BIGINT PRIMARY KEY,author_id BIGINT NOT NULL,status VARCHAR(20) NOT NULL,deleted_at TIMESTAMP NULL)");
-        execute("INSERT INTO posts VALUES(10,1,'ACTIVE',NULL),(20,1,'ACTIVE',NULL)");
+        execute("INSERT INTO users(id,username,password_hash,created_at) VALUES"
+                + "(1,'fixture_author','unused-test-hash',CURRENT_TIMESTAMP),"
+                + "(2,'fixture_inquirer','unused-test-hash',CURRENT_TIMESTAMP)");
+        execute("INSERT INTO posts(id,author_id,type,item_name,category,location,event_date,features,description,status,created_at,deleted_at,version) VALUES"
+                + "(10,1,'FOUND','wallet','other','campus',NULL,'','','ACTIVE',CURRENT_TIMESTAMP,NULL,0),"
+                + "(20,1,'LOST','umbrella','other','library',NULL,'','','ACTIVE',CURRENT_TIMESTAMP,NULL,0)");
     }
     @AfterEach void closeSchema() { if (source != null) source.close(); }
 
