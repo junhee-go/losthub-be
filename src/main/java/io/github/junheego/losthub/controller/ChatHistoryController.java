@@ -36,8 +36,8 @@ public final class ChatHistoryController {
     }
 
     /**
-     * 기본 50개 크기로 참여 채팅방의 메시지 페이지를 반환한다.
-     * @param request Bearer 세션과 선택적 limit·beforeMessageId를 담은 요청
+     * 기본 50개 크기로 과거 메시지 또는 재접속 복구 페이지를 반환한다.
+     * @param request Bearer 세션과 limit 및 배타적인 beforeMessageId 또는 afterMessageId를 담은 요청
      * @param response HTTP 응답
      * @param callback 완료 callback
      * @param rawRoomId 경로에서 추출한 방 ID
@@ -46,8 +46,11 @@ public final class ChatHistoryController {
     public void listMessages(Request request, Response response, Callback callback, String rawRoomId)
             throws Exception {
         long roomId = ChatRequestValues.positiveId(rawRoomId);
-        var page = ChatRequestValues.page(request, "beforeMessageId", 50);
-        var result = service.listMessages(ChatRequestValues.sessionId(request), roomId, page.cursor(), page.limit());
+        var page = ChatRequestValues.messagePage(request);
+        String sessionId = ChatRequestValues.sessionId(request);
+        Object result = page.after() == null
+                ? service.listMessages(sessionId, roomId, page.before(), page.limit())
+                : service.recoverMessages(sessionId, roomId, page.after(), page.limit());
         writer.write(response, callback, 200, result);
     }
 }

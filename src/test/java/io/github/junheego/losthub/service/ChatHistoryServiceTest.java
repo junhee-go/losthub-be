@@ -185,6 +185,75 @@ class ChatHistoryServiceTest {
     }
 
     @Test
+    void recoveryPagesAreAscendingRoomScopedAndKeepCursorWhenEmpty() throws Exception {
+        long first = fixture.message(fixture.firstRoom, 2, "first");
+        fixture.message(fixture.otherRoom, 3, "private");
+        long second = fixture.message(fixture.firstRoom, 1, "second");
+        long third = fixture.message(fixture.firstRoom, 2, "third");
+        var page = fixture.history.recoverMessages("author-session", fixture.firstRoom, 0, 2);
+        assertEquals(List.of(first, second), page.messages().stream().map(m -> m.messageId()).toList());
+        assertEquals(second, page.nextAfterMessageId());
+        assertTrue(page.hasMore());
+        long fourth = fixture.message(fixture.firstRoom, 1, "arrived between pages");
+        var tail = fixture.history.recoverMessages("inquirer-session", fixture.firstRoom, page.nextAfterMessageId(), 2);
+        assertEquals(List.of(third, fourth), tail.messages().stream().map(m -> m.messageId()).toList());
+        assertEquals(fourth, tail.nextAfterMessageId());
+        assertFalse(tail.hasMore());
+        var empty = fixture.history.recoverMessages("author-session", fixture.firstRoom, fourth, 100);
+        assertTrue(empty.messages().isEmpty());
+        assertEquals(fourth, empty.nextAfterMessageId());
+        assertFalse(empty.hasMore());
+        assertEquals(0, fixture.history.recoverMessages("author-session", fixture.newestRoom, 0, 50).nextAfterMessageId());
+        assertEquals(Long.MAX_VALUE, fixture.history.recoverMessages("author-session", fixture.firstRoom,
+                Long.MAX_VALUE, 50).nextAfterMessageId());
+    }
+
+    @Test
+    void recoveryValidatesAuthorizationAndInputsEvenForEmptyResults() {
+        assertReason(ApplicationException.Reason.UNAUTHORIZED,
+                () -> fixture.history.recoverMessages(null, fixture.firstRoom, 0, 50));
+        assertReason(ApplicationException.Reason.UNAUTHORIZED,
+                () -> fixture.history.recoverMessages("expired-session", fixture.firstRoom, 0, 50));
+        assertReason(ApplicationException.Reason.CHAT_ROOM_ACCESS_DENIED,
+                () -> fixture.history.recoverMessages("other-session", fixture.firstRoom, Long.MAX_VALUE, 50));
+        assertReason(ApplicationException.Reason.CHAT_ROOM_NOT_FOUND,
+                () -> fixture.history.recoverMessages("author-session", Long.MAX_VALUE, 0, 50));
+        assertReason(ApplicationException.Reason.INVALID_REQUEST,
+                () -> fixture.history.recoverMessages("author-session", fixture.firstRoom, -1, 50));
+        assertReason(ApplicationException.Reason.INVALID_REQUEST,
+                () -> fixture.history.recoverMessages("author-session", 0, 0, 50));
+        for (int limit : new int[]{0, -1, 101}) {
+            assertReason(ApplicationException.Reason.INVALID_REQUEST,
+                    () -> fixture.history.recoverMessages("author-session", fixture.firstRoom, 0, limit));
+        }
+        assertReason(ApplicationException.Reason.AUTHENTICATION_UNAVAILABLE,
+                () -> fixture.serviceWith(SessionResolver.unavailable())
+                        .recoverMessages("author-session", fixture.firstRoom, 0, 50));
+    }
+
+    @Test
+    void recoveryPreservesCompletedDeletedHistoryAndDoesNotWrite() throws Exception {
+        fixture.message(fixture.firstRoom, 1, "saved");
+        for (String update : List.of("status='COMPLETED'", "deleted_at=CURRENT_TIMESTAMP")) {
+            fixture.rooms.execute("UPDATE posts SET " + update + " WHERE id=10");
+            var page = fixture.history.recoverMessages("inquirer-session", fixture.firstRoom, 0, 50);
+            assertTrue(page.readOnly());
+            assertEquals("saved", page.messages().get(0).content());
+        }
+        assertEquals(1, fixture.messageCount());
+    }
+
+    @Test
+    void recoverySqlFailureReleasesConnectionWithoutAdvancingAnyStoredState() throws Exception {
+        fixture.message(fixture.firstRoom, 1, "saved");
+        fixture.rooms.execute("DROP TABLE posts");
+        assertThrows(SQLException.class,
+                () -> fixture.history.recoverMessages("author-session", fixture.firstRoom, 0, 50));
+        assertEquals(1, fixture.messageCount());
+        assertEquals(0, fixture.rooms.dataSource.getHikariPoolMXBean().getActiveConnections());
+    }
+
+    @Test
     void migrationEnforcesRoomForeignKeyAndMessageContentConstraints() {
         assertThrows(SQLException.class, () -> fixture.message(Long.MAX_VALUE, 1, "orphan"));
         assertThrows(SQLException.class, () -> fixture.message(fixture.firstRoom, 0, "invalid sender"));

@@ -111,6 +111,13 @@ class ChatHistoryHttpTest {
         var max = body(send("GET", messagesPath(fixture.firstRoom) + "?limit=100", "Bearer author-session"));
         assertEquals(51, max.get("messages").size());
         assertFalse(max.get("hasMore").asBoolean());
+        var recovery = body(send("GET", messagesPath(fixture.firstRoom) + "?afterMessageId=0", "Bearer author-session"));
+        assertEquals(50, recovery.get("messages").size());
+        assertTrue(recovery.get("hasMore").asBoolean());
+        var recoveryMax = body(send("GET", messagesPath(fixture.firstRoom) + "?afterMessageId=0&limit=100",
+                "Bearer author-session"));
+        assertEquals(51, recoveryMax.get("messages").size());
+        assertFalse(recoveryMax.get("hasMore").asBoolean());
     }
 
     @Test
@@ -185,9 +192,54 @@ class ChatHistoryHttpTest {
     }
 
     @Test
+    void recoversAfterCursorWithStableEmptyCursorAndUnchangedLegacyContract() throws Exception {
+        long first = fixture.message(fixture.firstRoom, 1, "first");
+        long second = fixture.message(fixture.firstRoom, 2, "second");
+        String path = messagesPath(fixture.firstRoom);
+        var response = send("GET", path + "?afterMessageId=%30&limit=1", "Bearer inquirer-session");
+        assertEquals(200, response.statusCode());
+        assertEquals("no-store", response.headers().firstValue("Cache-Control").orElseThrow());
+        var page = body(response);
+        assertEquals(first, page.at("/messages/0/messageId").asLong());
+        assertEquals(first, page.get("nextAfterMessageId").asLong());
+        assertTrue(page.get("hasMore").asBoolean());
+        assertFalse(page.has("nextBeforeMessageId"));
+        var next = body(send("GET", path + "?afterMessageId=" + first, "Bearer author-session"));
+        assertEquals(second, next.at("/messages/0/messageId").asLong());
+        assertEquals(second, next.get("nextAfterMessageId").asLong());
+        assertFalse(next.get("hasMore").asBoolean());
+        var empty = body(send("GET", path + "?afterMessageId=" + second, "Bearer author-session"));
+        assertTrue(empty.get("messages").isEmpty());
+        assertEquals(second, empty.get("nextAfterMessageId").asLong());
+        assertEquals(second, body(send("GET", path, "Bearer author-session")).at("/messages/0/messageId").asLong());
+        assertTrue(body(send("GET", path, "Bearer author-session")).has("nextBeforeMessageId"));
+    }
+
+    @Test
+    void rejectsInvalidRecoveryQueriesAndDeniesUnauthorizedRecovery() throws Exception {
+        String path = messagesPath(fixture.firstRoom);
+        for (String query : new String[]{"afterMessageId=-1", "afterMessageId=", "afterMessageId=NaN",
+                "afterMessageId=9223372036854775808", "afterMessageId=0&afterMessageId=1",
+                "afterMessageId=0&beforeMessageId=1", "afterMessageId=0&limit=101",
+                "afterMessageId=0&limit=0", "afterMessageId=0&unknown=1"}) {
+            assertError(send("GET", path + "?" + query, "Bearer author-session"), 400, "INVALID_REQUEST");
+        }
+        assertError(send("GET", "/chat-rooms?afterMessageId=0", "Bearer author-session"), 400, "INVALID_REQUEST");
+        assertError(send("GET", path + "?afterMessageId=0", null), 401, "UNAUTHORIZED");
+        assertError(send("GET", path + "?afterMessageId=0", "Bearer other-session"), 403, "CHAT_ROOM_ACCESS_DENIED");
+        assertError(send("GET", messagesPath(Long.MAX_VALUE) + "?afterMessageId=0", "Bearer author-session"),
+                404, "CHAT_ROOM_NOT_FOUND");
+        server.close();
+        startServer(true);
+        assertError(send("GET", path + "?afterMessageId=0", "Bearer author-session"),
+                503, "AUTHENTICATION_UNAVAILABLE");
+    }
+
+    @Test
     void hidesSqlFailuresWithoutLeakingSessionOrTerminatingServer() throws Exception {
         fixture.rooms.execute("DROP TABLE chat_messages");
-        for (String path : new String[]{"/chat-rooms", messagesPath(fixture.firstRoom)}) {
+        for (String path : new String[]{"/chat-rooms", messagesPath(fixture.firstRoom),
+                messagesPath(fixture.firstRoom) + "?afterMessageId=0"}) {
             var failure = send("GET", path, "Bearer author-session");
             assertError(failure, 500, "INTERNAL_SERVER_ERROR");
             assertFalse(failure.body().contains("SELECT"));

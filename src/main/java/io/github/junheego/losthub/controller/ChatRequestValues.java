@@ -8,6 +8,7 @@ import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 
 final class ChatRequestValues {
     private ChatRequestValues() {
@@ -40,6 +41,26 @@ final class ChatRequestValues {
     }
 
     static Page page(Request request, String cursorName, int defaultLimit) {
+        var values = queryValues(request, Set.of(cursorName, "limit"));
+        Long cursor = values.containsKey(cursorName) ? positiveId(values.get(cursorName)) : null;
+        return new Page(cursor, limit(values, defaultLimit));
+    }
+
+    static MessagePage messagePage(Request request) {
+        var values = queryValues(request, Set.of("beforeMessageId", "afterMessageId", "limit"));
+        if (values.containsKey("beforeMessageId") && values.containsKey("afterMessageId")) {
+            throw invalidRequest();
+        }
+        Long before = values.containsKey("beforeMessageId") ? positiveId(values.get("beforeMessageId")) : null;
+        Long after = null;
+        if (values.containsKey("afterMessageId")) {
+            String raw = values.get("afterMessageId");
+            after = "0".equals(raw) ? 0L : positiveId(raw);
+        }
+        return new MessagePage(before, after, limit(values, 50));
+    }
+
+    private static Map<String, String> queryValues(Request request, Set<String> allowed) {
         Map<String, String> values = new HashMap<>();
         String query = request.getHttpURI().getQuery();
         if (query != null && !query.isEmpty()) {
@@ -52,7 +73,7 @@ final class ChatRequestValues {
                     String key = URLDecoder.decode(parts[0], StandardCharsets.UTF_8);
                     String value = parts.length == 2
                             ? URLDecoder.decode(parts[1], StandardCharsets.UTF_8) : "";
-                    if ((!key.equals(cursorName) && !key.equals("limit")) || values.putIfAbsent(key, value) != null) {
+                    if (!allowed.contains(key) || values.putIfAbsent(key, value) != null) {
                         throw invalidRequest();
                     }
                 }
@@ -60,19 +81,25 @@ final class ChatRequestValues {
                 throw invalidRequest();
             }
         }
-        Long cursor = values.containsKey(cursorName) ? positiveId(values.get(cursorName)) : null;
+        return values;
+    }
+
+    private static int limit(Map<String, String> values, int defaultLimit) {
         long limit = values.containsKey("limit") ? positiveId(values.get("limit")) : defaultLimit;
         if (limit > 100) {
             throw invalidRequest();
         }
-        return new Page(cursor, (int) limit);
+        return (int) limit;
     }
 
     private static ApplicationException invalidRequest() {
         return new ApplicationException(ApplicationException.Reason.INVALID_REQUEST,
-                "ID와 커서는 양수 정수여야 하며, limit은 1부터 100까지 한 번만 지정할 수 있습니다.");
+                "ID·커서·limit 값이 올바르지 않습니다. beforeMessageId와 afterMessageId는 함께 지정할 수 없습니다.");
     }
 
     record Page(Long cursor, int limit) {
+    }
+
+    record MessagePage(Long before, Long after, int limit) {
     }
 }
