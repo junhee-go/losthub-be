@@ -22,6 +22,19 @@ import io.github.junheego.losthub.storage.ObjectStorage;
 import io.github.junheego.losthub.storage.S3ObjectStorage;
 import io.github.junheego.losthub.websocket.ChatWebSocketHandler;
 import io.github.junheego.losthub.session.SessionResolver;
+import io.github.junheego.losthub.session.SessionManager;
+import io.github.junheego.losthub.service.AuthService;
+import io.github.junheego.losthub.service.PostService;
+import io.github.junheego.losthub.service.PasswordHasher;
+import io.github.junheego.losthub.service.UserSessionResolver;
+import io.github.junheego.losthub.repository.UserRepository;
+import io.github.junheego.losthub.repository.PostRepository;
+import io.github.junheego.losthub.controller.AuthController;
+import io.github.junheego.losthub.controller.PostController;
+import io.github.junheego.losthub.controller.JsonRequestReader;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.ZoneId;
 
 /**
  * LostHub 백엔드 서버의 실행 진입점이다.
@@ -49,8 +62,18 @@ public final class LostHubServer {
              ObjectStorage objects = S3ObjectStorage.fromEnvironment()) {
             ObjectMapper objectMapper = new ObjectMapper();
             JsonResponseWriter responseWriter = new JsonResponseWriter(objectMapper);
+            JsonRequestReader requestReader = new JsonRequestReader(objectMapper);
             HealthController healthController = new HealthController(responseWriter);
-            SessionResolver sessionResolver = SessionResolver.unavailable();
+            Clock clock = Clock.system(ZoneId.of("Asia/Seoul"));
+            SessionManager sessions = new SessionManager(clock, Duration.ofHours(2));
+            UserRepository users = new UserRepository();
+            SessionResolver sessionResolver = new UserSessionResolver(sessions, database.dataSource(), users);
+            AuthController authController = new AuthController(
+                    new AuthService(database.dataSource(), users, sessions, sessionResolver, new PasswordHasher(), clock),
+                    requestReader, responseWriter);
+            PostController postController = new PostController(
+                    new PostService(database.dataSource(), new PostRepository(), sessionResolver, clock),
+                    requestReader, responseWriter, clock);
             ChatRoomService chatRoomService = new ChatRoomService(
                     database.dataSource(), sessionResolver,
                     new PostChatRepository(), new ChatRoomRepository()
@@ -62,7 +85,7 @@ public final class LostHubServer {
             ChatHistoryController chatHistoryController = new ChatHistoryController(chatHistoryService, responseWriter);
             PostImageService imageService = new PostImageService(database.dataSource(), sessionResolver, objects);
             Router router = new Router(healthController, responseWriter, chatRoomController, chatHistoryController,
-                    new PostImageController(imageService, responseWriter));
+                    new PostImageController(imageService, responseWriter), authController, postController);
             ChatWebSocketHandler chatWebSocket = new ChatWebSocketHandler(
                     new ChatMessageService(database.dataSource(), sessionResolver), objectMapper, responseWriter
             );

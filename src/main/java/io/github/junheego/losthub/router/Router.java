@@ -1,6 +1,8 @@
 package io.github.junheego.losthub.router;
 
 import io.github.junheego.losthub.controller.HealthController;
+import io.github.junheego.losthub.controller.AuthController;
+import io.github.junheego.losthub.controller.PostController;
 import io.github.junheego.losthub.controller.ChatRoomController;
 import io.github.junheego.losthub.controller.ChatHistoryController;
 import io.github.junheego.losthub.controller.ApplicationErrorMapper;
@@ -34,6 +36,10 @@ public final class Router extends Handler.Abstract {
     private static final Pattern CHAT_MESSAGES_PATH = Pattern.compile("/chat-rooms/([^/]+)/messages");
     private static final Pattern POST_IMAGES_PATH = Pattern.compile("/posts/([^/]+)/images(?:/([^/]+))?");
 
+    private static final Pattern POST_PATH = Pattern.compile("/posts/([^/]+)");
+    private static final Pattern COMPLETE_PATH = Pattern.compile("/posts/([^/]+)/complete");
+    private final AuthController authController;
+    private final PostController postController;
     private final HealthController healthController;
     private final JsonResponseWriter responseWriter;
     private final ChatRoomController chatRoomController;
@@ -86,6 +92,39 @@ public final class Router extends Handler.Abstract {
     public Router(HealthController healthController, JsonResponseWriter responseWriter,
                   ChatRoomController chatRoomController, ChatHistoryController chatHistoryController,
                   PostImageController postImageController) {
+        this(healthController, responseWriter, chatRoomController, chatHistoryController, postImageController, null, null);
+    }
+
+    /**
+     * 인증·게시글과 기존 채팅 controller를 연결한다.
+     * @param healthController 상태 확인 controller
+     * @param responseWriter 공통 writer
+     * @param chatRoomController 채팅방 controller, 미연결이면 null
+     * @param chatHistoryController 채팅 내역 controller, 미연결이면 null
+     * @param authController 인증 controller, 미연결이면 null
+     * @param postController 게시글 controller, 미연결이면 null
+     */
+    public Router(HealthController healthController, JsonResponseWriter responseWriter,
+                  ChatRoomController chatRoomController, ChatHistoryController chatHistoryController,
+                  AuthController authController, PostController postController) {
+        this(healthController, responseWriter, chatRoomController, chatHistoryController, null, authController, postController);
+    }
+
+    /**
+     * 인증·게시글·채팅·이미지 controller를 하나의 서버 경로에 연결한다.
+     * @param healthController 상태 확인 controller
+     * @param responseWriter 공통 writer
+     * @param chatRoomController 채팅방 controller, 미연결이면 null
+     * @param chatHistoryController 채팅 내역 controller, 미연결이면 null
+     * @param postImageController 이미지 controller, 미연결이면 null
+     * @param authController 인증 controller, 미연결이면 null
+     * @param postController 게시글 controller, 미연결이면 null
+     */
+    public Router(HealthController healthController, JsonResponseWriter responseWriter,
+                  ChatRoomController chatRoomController, ChatHistoryController chatHistoryController,
+                  PostImageController postImageController, AuthController authController, PostController postController) {
+        this.authController = authController;
+        this.postController = postController;
         this.healthController = Objects.requireNonNull(healthController, "healthController");
         this.responseWriter = Objects.requireNonNull(responseWriter, "responseWriter");
         this.chatRoomController = chatRoomController;
@@ -129,6 +168,40 @@ public final class Router extends Handler.Abstract {
             }
             postImageController.handle(request, response, callback, imagePath.group(1), imagePath.group(2));
             return;
+        }
+        if (authController != null && (path.equals("/auth/signup") || path.equals("/auth/login") || path.equals("/auth/logout"))) {
+            response.getHeaders().put(HttpHeader.CACHE_CONTROL, "no-store");
+            if (!HttpMethod.POST.is(request.getMethod())) { writeMethodNotAllowed(response, callback, HttpMethod.POST); return; }
+            switch (path) {
+                case "/auth/signup" -> authController.signUp(request, response, callback);
+                case "/auth/login" -> authController.login(request, response, callback);
+                default -> authController.logout(request, response, callback);
+            }
+            return;
+        }
+        if (postController != null) {
+            Matcher postPath = POST_PATH.matcher(path);
+            Matcher completePath = COMPLETE_PATH.matcher(path);
+            if (path.equals("/posts") || path.equals("/posts/mine") || postPath.matches() || completePath.matches()) {
+                response.getHeaders().put(HttpHeader.CACHE_CONTROL, "no-store");
+                if (path.equals("/posts")) {
+                    if (HttpMethod.GET.is(request.getMethod())) postController.search(request, response, callback);
+                    else if (HttpMethod.POST.is(request.getMethod())) postController.create(request, response, callback);
+                    else writeMethodsNotAllowed(response, callback, "GET, POST");
+                } else if (path.equals("/posts/mine")) {
+                    if (HttpMethod.GET.is(request.getMethod())) postController.mine(request, response, callback);
+                    else writeMethodNotAllowed(response, callback, HttpMethod.GET);
+                } else if (completePath.matches()) {
+                    if (HttpMethod.POST.is(request.getMethod())) postController.complete(request, response, callback, completePath.group(1));
+                    else writeMethodNotAllowed(response, callback, HttpMethod.POST);
+                } else {
+                    if (HttpMethod.GET.is(request.getMethod())) postController.detail(request, response, callback, postPath.group(1));
+                    else if (HttpMethod.PUT.is(request.getMethod())) postController.update(request, response, callback, postPath.group(1));
+                    else if (HttpMethod.DELETE.is(request.getMethod())) postController.delete(request, response, callback, postPath.group(1));
+                    else writeMethodsNotAllowed(response, callback, "GET, PUT, DELETE");
+                }
+                return;
+            }
         }
         Matcher messagesPath = CHAT_MESSAGES_PATH.matcher(path);
         if (chatHistoryController != null && (CHAT_ROOMS_PATH.equals(path) || messagesPath.matches())) {
@@ -176,6 +249,11 @@ public final class Router extends Handler.Abstract {
         response.getHeaders().put(HttpHeader.ALLOW, allowed.asString());
         responseWriter.write(response, callback, HttpStatus.METHOD_NOT_ALLOWED_405,
                 new ErrorResponse("METHOD_NOT_ALLOWED", "허용되지 않은 HTTP method입니다."));
+    }
+
+    private void writeMethodsNotAllowed(Response response, Callback callback, String allowed) throws Exception {
+        response.getHeaders().put(HttpHeader.ALLOW, allowed);
+        responseWriter.write(response, callback, 405, new ErrorResponse("METHOD_NOT_ALLOWED", "허용되지 않은 HTTP method입니다."));
     }
 
     private void handleUnexpectedFailure(Response response, Callback callback, Exception failure) {

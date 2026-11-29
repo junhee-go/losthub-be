@@ -36,7 +36,11 @@ public final class ApplicationException extends RuntimeException {
         /** 요청한 이미지가 존재하지 않는다. */
         IMAGE_NOT_FOUND,
         /** 저장소 또는 업로드 처리 용량을 사용할 수 없다. */
-        STORAGE_UNAVAILABLE
+        STORAGE_UNAVAILABLE,
+        /** 가입 아이디가 중복이다. */
+        USERNAME_ALREADY_EXISTS,
+        /** 다른 요청이 게시글을 먼저 갱신했다. */
+        POST_CONFLICT
     }
 
     /** 공통 HTTP 오류 응답으로 변환할 실패 사유다. */
