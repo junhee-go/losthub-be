@@ -8,6 +8,7 @@ import io.github.junheego.losthub.controller.HealthController;
 import io.github.junheego.losthub.controller.ChatRoomController;
 import io.github.junheego.losthub.controller.ChatHistoryController;
 import io.github.junheego.losthub.controller.JsonResponseWriter;
+import io.github.junheego.losthub.controller.PostImageController;
 import io.github.junheego.losthub.router.Router;
 import io.github.junheego.losthub.server.JettyServer;
 import io.github.junheego.losthub.repository.ChatRoomRepository;
@@ -16,6 +17,9 @@ import io.github.junheego.losthub.repository.PostChatRepository;
 import io.github.junheego.losthub.service.ChatRoomService;
 import io.github.junheego.losthub.service.ChatHistoryService;
 import io.github.junheego.losthub.service.ChatMessageService;
+import io.github.junheego.losthub.service.PostImageService;
+import io.github.junheego.losthub.storage.ObjectStorage;
+import io.github.junheego.losthub.storage.S3ObjectStorage;
 import io.github.junheego.losthub.websocket.ChatWebSocketHandler;
 import io.github.junheego.losthub.session.SessionResolver;
 
@@ -41,7 +45,8 @@ public final class LostHubServer {
         ServerConfig serverConfig = ServerConfig.fromEnvironment();
         DatabaseConfig databaseConfig = DatabaseConfig.fromEnvironment();
 
-        try (Database database = Database.open(databaseConfig)) {
+        try (Database database = Database.open(databaseConfig);
+             ObjectStorage objects = S3ObjectStorage.fromEnvironment()) {
             ObjectMapper objectMapper = new ObjectMapper();
             JsonResponseWriter responseWriter = new JsonResponseWriter(objectMapper);
             HealthController healthController = new HealthController(responseWriter);
@@ -55,19 +60,22 @@ public final class LostHubServer {
                     database.dataSource(), sessionResolver, new ChatHistoryRepository()
             );
             ChatHistoryController chatHistoryController = new ChatHistoryController(chatHistoryService, responseWriter);
-            Router router = new Router(healthController, responseWriter, chatRoomController, chatHistoryController);
+            PostImageService imageService = new PostImageService(database.dataSource(), sessionResolver, objects);
+            Router router = new Router(healthController, responseWriter, chatRoomController, chatHistoryController,
+                    new PostImageController(imageService, responseWriter));
             ChatWebSocketHandler chatWebSocket = new ChatWebSocketHandler(
                     new ChatMessageService(database.dataSource(), sessionResolver), objectMapper, responseWriter
             );
             JettyServer server = new JettyServer(serverConfig, router, chatWebSocket);
             Thread shutdownHook = new Thread(
-                    () -> stopApplication(server, database),
+                    () -> stopApplication(server, imageService, objects, database),
                     "losthub-shutdown"
             );
             boolean shutdownHookRegistered = false;
 
             try {
                 server.start();
+                imageService.startCleanup();
                 Runtime.getRuntime().addShutdownHook(shutdownHook);
                 shutdownHookRegistered = true;
                 System.out.printf(
@@ -80,13 +88,16 @@ public final class LostHubServer {
                 if (shutdownHookRegistered) {
                     removeShutdownHook(shutdownHook);
                 }
-                server.stop();
+                try { server.stop(); }
+                finally { imageService.close(); }
             }
         }
     }
 
-    private static void stopApplication(JettyServer server, Database database) {
+    private static void stopApplication(JettyServer server, PostImageService images, ObjectStorage objects, Database database) {
         stopServer(server);
+        images.close();
+        objects.close();
         database.close();
     }
 

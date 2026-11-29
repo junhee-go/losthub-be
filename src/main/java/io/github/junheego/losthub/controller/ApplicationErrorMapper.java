@@ -22,12 +22,13 @@ public final class ApplicationErrorMapper {
     public static void write(Response response, Callback callback, ApplicationException failure, JsonResponseWriter writer)
             throws Exception {
         int status = switch (failure.reason()) {
-            case INVALID_REQUEST -> 400;
+            case INVALID_REQUEST, INVALID_IMAGE -> 400;
+            case IMAGE_TOO_LARGE -> 413;
             case UNAUTHORIZED -> 401;
-            case SELF_CHAT_NOT_ALLOWED, CHAT_ROOM_ACCESS_DENIED -> 403;
-            case POST_NOT_FOUND, CHAT_ROOM_NOT_FOUND -> 404;
-            case POST_NOT_ACTIVE, MESSAGE_REQUEST_CONFLICT -> 409;
-            case AUTHENTICATION_UNAVAILABLE -> 503;
+            case SELF_CHAT_NOT_ALLOWED, CHAT_ROOM_ACCESS_DENIED, POST_ACCESS_DENIED -> 403;
+            case POST_NOT_FOUND, CHAT_ROOM_NOT_FOUND, IMAGE_NOT_FOUND -> 404;
+            case POST_NOT_ACTIVE, MESSAGE_REQUEST_CONFLICT, IMAGE_LIMIT_EXCEEDED -> 409;
+            case AUTHENTICATION_UNAVAILABLE, STORAGE_UNAVAILABLE -> 503;
         };
         if (status == 401) {
             response.getHeaders().put(HttpHeader.WWW_AUTHENTICATE, "Bearer");

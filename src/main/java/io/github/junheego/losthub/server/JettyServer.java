@@ -19,7 +19,7 @@ import java.util.Objects;
  */
 public final class JettyServer implements AutoCloseable {
 
-    private static final long STOP_TIMEOUT_MILLIS = Duration.ofSeconds(5).toMillis();
+    private static final long STOP_TIMEOUT_MILLIS = Duration.ofSeconds(40).toMillis();
 
     private final Server server;
     private final ServerConnector connector;
