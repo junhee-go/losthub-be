@@ -4,10 +4,12 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.junheego.losthub.config.ServerConfig;
 import io.github.junheego.losthub.controller.HealthController;
+import io.github.junheego.losthub.controller.ChatHistoryController;
 import io.github.junheego.losthub.controller.JsonResponseWriter;
 import io.github.junheego.losthub.router.Router;
 import io.github.junheego.losthub.server.JettyServer;
 import io.github.junheego.losthub.service.ChatMessageService;
+import io.github.junheego.losthub.session.SessionResolver;
 import io.github.junheego.losthub.support.ChatHistoryFixture;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -15,6 +17,8 @@ import org.junit.jupiter.api.Test;
 
 import java.net.URI;
 import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.net.http.WebSocket;
 import java.net.http.WebSocketHandshakeException;
 import java.lang.reflect.Proxy;
@@ -46,14 +50,20 @@ class ChatWebSocketTest {
         sessions.put("author", 1L);
         sessions.put("inquirer", 2L);
         sessions.put("outsider", 5L);
+        startServer();
+    }
+
+    private void startServer() throws Exception {
         var writer = new JsonResponseWriter(mapper);
-        var service = new ChatMessageService(controlledDataSource(), token -> {
+        SessionResolver resolver = token -> {
             Long user = sessions.get(token);
             return user == null ? OptionalLong.empty() : OptionalLong.of(user);
-        });
+        };
+        var service = new ChatMessageService(controlledDataSource(), resolver);
         var handler = new ChatWebSocketHandler(service, mapper, writer);
         server = new JettyServer(new ServerConfig("127.0.0.1", 0),
-                new Router(new HealthController(writer), writer), handler);
+                new Router(new HealthController(writer), writer, null,
+                        new ChatHistoryController(fixture.serviceWith(resolver), writer)), handler);
         server.start();
     }
 
@@ -61,6 +71,64 @@ class ChatWebSocketTest {
     void stop() throws Exception {
         if (server != null) server.close();
         if (fixture != null) fixture.close();
+    }
+
+    @Test
+    void reconnectRecoversOfflinePagesAndDeduplicatesOverlapWithLiveMessages() throws Exception {
+        var sender = connect("author", fixture.firstRoom);
+        sender.send("baseline", "already recovered");
+        long baseline = sender.next().at("/message/messageId").asLong();
+        Set<Long> expected = new HashSet<>();
+        for (int i = 0; i < 3; i++) {
+            sender.send("offline" + i, "saved while recipient offline");
+            expected.add(sender.next().at("/message/messageId").asLong());
+        }
+        var recipient = connect("inquirer", fixture.firstRoom);
+        var page = recover(baseline, 1);
+        assertTrue(page.path("hasMore").asBoolean());
+        Set<Long> recovered = new HashSet<>();
+        recovered.add(page.at("/messages/0/messageId").asLong());
+        long cursor = page.path("nextAfterMessageId").asLong();
+        sender.send("overlap", "arrived during recovery");
+        var live = sender.next();
+        assertEquals(live, recipient.next());
+        long liveId = live.at("/message/messageId").asLong();
+        expected.add(liveId);
+        do {
+            page = recover(cursor, 1);
+            for (var message : page.path("messages")) {
+                assertTrue(message.path("messageId").asLong() > cursor);
+                assertTrue(recovered.add(message.path("messageId").asLong()));
+            }
+            cursor = page.path("nextAfterMessageId").asLong();
+        } while (page.path("hasMore").asBoolean());
+        assertEquals(expected, recovered);
+        assertFalse(recovered.add(liveId), "Live/HTTP overlap is deduplicated by messageId");
+        sender.send("overlap", "arrived during recovery");
+        assertEquals(live, sender.next());
+        assertNull(recipient.events.poll(150, TimeUnit.MILLISECONDS));
+        var empty = recover(cursor, 50);
+        assertTrue(empty.path("messages").isEmpty());
+        assertEquals(cursor, empty.path("nextAfterMessageId").asLong());
+        assertEquals(5, fixture.messageCount());
+    }
+
+    @Test
+    void savedMessagesRemainRecoverableAfterServerRestartAndReadonlyTransition() throws Exception {
+        var sender = connect("author", fixture.firstRoom);
+        sender.send("restart", "persisted message");
+        var saved = sender.next().path("message");
+        server.stop();
+        fixture.rooms.execute("UPDATE posts SET status='COMPLETED', deleted_at=CURRENT_TIMESTAMP WHERE id=10");
+        startServer();
+        var page = recover(0, 50);
+        assertEquals(1, page.path("messages").size());
+        assertEquals(saved, page.path("messages").get(0));
+        assertTrue(page.path("readOnly").asBoolean());
+        var recipient = connect("inquirer", fixture.firstRoom);
+        recipient.send("readonly", "not allowed");
+        assertEquals("POST_NOT_ACTIVE", recipient.next().path("code").asText());
+        assertEquals(1, fixture.messageCount());
     }
 
     @Test
@@ -150,6 +218,9 @@ class ChatWebSocketTest {
             assertTrue(sender.events.isEmpty());
             assertTrue(recipient.events.isEmpty());
             assertEquals(0, fixture.messageCount());
+            var pending = recover(0, 50);
+            assertTrue(pending.path("messages").isEmpty());
+            assertEquals(0, pending.path("nextAfterMessageId").asLong());
         } finally {
             releaseCommit.countDown();
         }
@@ -160,6 +231,7 @@ class ChatWebSocketTest {
         sender.send("commit", "pending");
         assertEquals(sender.next(), recipient.next());
         assertEquals(1, fixture.messageCount());
+        assertEquals(1, recover(0, 50).path("messages").size());
     }
 
     @Test
@@ -200,6 +272,15 @@ class ChatWebSocketTest {
         client.socket = http.newWebSocketBuilder().header("Authorization", "Bearer " + token)
                 .buildAsync(uri(room, ""), client).get(5, TimeUnit.SECONDS);
         return client;
+    }
+
+    private JsonNode recover(long cursor, int limit) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + server.localPort()
+                + "/chat-rooms/" + fixture.firstRoom + "/messages?afterMessageId=" + cursor + "&limit=" + limit))
+                .header("Authorization", "Bearer inquirer").GET().build();
+        var response = http.send(request, HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, response.statusCode(), response.body());
+        return mapper.readTree(response.body());
     }
 
     private DataSource controlledDataSource() {
