@@ -24,7 +24,19 @@ public final class ApplicationException extends RuntimeException {
         /** 동일한 메시지 요청 ID를 다른 본문으로 재사용했다. */
         MESSAGE_REQUEST_CONFLICT,
         /** 실제 인증 시스템이 아직 연결되지 않았다. */
-        AUTHENTICATION_UNAVAILABLE
+        AUTHENTICATION_UNAVAILABLE,
+        /** 게시글 작성자만 변경할 수 있다. */
+        POST_ACCESS_DENIED,
+        /** 실제 이미지 형식 또는 부가 정보가 올바르지 않다. */
+        INVALID_IMAGE,
+        /** 이미지 크기 제한을 초과했다. */
+        IMAGE_TOO_LARGE,
+        /** 게시글당 최대 이미지 수를 초과했다. */
+        IMAGE_LIMIT_EXCEEDED,
+        /** 요청한 이미지가 존재하지 않는다. */
+        IMAGE_NOT_FOUND,
+        /** 저장소 또는 업로드 처리 용량을 사용할 수 없다. */
+        STORAGE_UNAVAILABLE
     }
 
     /** 공통 HTTP 오류 응답으로 변환할 실패 사유다. */
