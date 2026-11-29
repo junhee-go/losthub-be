@@ -91,13 +91,33 @@ public final class ChatHistoryRepository {
      */
     public List<ChatMessage> findMessages(Connection connection, long roomId, Long beforeMessageId, int fetchSize)
             throws SQLException {
+        return selectMessages(connection, roomId, beforeMessageId, fetchSize, false);
+    }
+
+    /**
+     * 참여 권한을 확인한 방에서 커서보다 큰 메시지를 ID 오름차순으로 조회한다.
+     * @param connection 서비스 소유 연결
+     * @param roomId 권한 검사를 마친 방 ID
+     * @param afterMessageId 배타적 복구 커서, 전체 복구 시작은 0
+     * @param fetchSize 다음 페이지 판별용 한 건을 포함한 최대 조회 수
+     * @return 복구할 메시지 목록
+     * @throws SQLException 조회 실패 시
+     */
+    public List<ChatMessage> findMessagesAfter(Connection connection, long roomId, long afterMessageId, int fetchSize)
+            throws SQLException {
+        return selectMessages(connection, roomId, afterMessageId, fetchSize, true);
+    }
+
+    private List<ChatMessage> selectMessages(Connection connection, long roomId, Long cursor, int fetchSize,
+                                             boolean ascending) throws SQLException {
         String sql = "SELECT id, room_id, sender_id, content, created_at FROM chat_messages WHERE room_id = ?"
-                + (beforeMessageId == null ? "" : " AND id < ?") + " ORDER BY id DESC LIMIT ?";
+                + (cursor == null ? "" : ascending ? " AND id > ?" : " AND id < ?")
+                + (ascending ? " ORDER BY id ASC LIMIT ?" : " ORDER BY id DESC LIMIT ?");
         try (PreparedStatement statement = connection.prepareStatement(sql)) {
             statement.setLong(1, roomId);
             int index = 2;
-            if (beforeMessageId != null) {
-                statement.setLong(index++, beforeMessageId);
+            if (cursor != null) {
+                statement.setLong(index++, cursor);
             }
             statement.setInt(index, fetchSize);
             try (ResultSet resultSet = statement.executeQuery()) {
