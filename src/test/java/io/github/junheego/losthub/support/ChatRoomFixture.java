@@ -28,7 +28,7 @@ public final class ChatRoomFixture implements AutoCloseable {
         config.setMaximumPoolSize(8);
         config.setMinimumIdle(1);
         dataSource = new HikariDataSource(config);
-        Flyway.configure().dataSource(dataSource).locations("classpath:db/migration").load().migrate();
+        Flyway.configure().dataSource(dataSource).locations("classpath:db/migration").target("4").load().migrate();
         execute("CREATE TABLE posts (id BIGINT PRIMARY KEY, author_id BIGINT NOT NULL, "
                 + "status VARCHAR(20) NOT NULL, deleted_at TIMESTAMP NULL)");
         execute("INSERT INTO posts (id, author_id, status) VALUES (10, 1, 'ACTIVE'), (20, 1, 'ACTIVE')");
