@@ -50,7 +50,20 @@ tasks.withType(Javadoc).configureEach {
 }
 
 tasks.named('test') {
-    useJUnitPlatform()
+    useJUnitPlatform { excludeTags 'infrastructure' }
+}
+
+['mysql': 'mysqlIntegrationTest', 'bucket': 'bucketIntegrationTest'].each { tag, taskName ->
+    tasks.register(taskName, Test) {
+        group = 'verification'
+        description = "Runs explicit ${tag} checks against an isolated local MySQL and, when requested, test Bucket objects."
+        testClassesDirs = sourceSets.test.output.classesDirs
+        classpath = sourceSets.test.runtimeClasspath
+        useJUnitPlatform { includeTags tag }
+        maxParallelForks = 1
+        outputs.upToDateWhen { false }
+        timeout = Duration.ofMinutes(10)
+    }
 }
 
 def mergedRuntimeServicesDirectory = layout.buildDirectory.dir('generated/runtime-services')
