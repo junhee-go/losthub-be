@@ -6,12 +6,15 @@ import io.github.junheego.losthub.config.DatabaseConfig;
 import io.github.junheego.losthub.config.ServerConfig;
 import io.github.junheego.losthub.controller.HealthController;
 import io.github.junheego.losthub.controller.ChatRoomController;
+import io.github.junheego.losthub.controller.ChatHistoryController;
 import io.github.junheego.losthub.controller.JsonResponseWriter;
 import io.github.junheego.losthub.router.Router;
 import io.github.junheego.losthub.server.JettyServer;
 import io.github.junheego.losthub.repository.ChatRoomRepository;
+import io.github.junheego.losthub.repository.ChatHistoryRepository;
 import io.github.junheego.losthub.repository.PostChatRepository;
 import io.github.junheego.losthub.service.ChatRoomService;
+import io.github.junheego.losthub.service.ChatHistoryService;
 import io.github.junheego.losthub.session.SessionResolver;
 
 /**
@@ -39,12 +42,17 @@ public final class LostHubServer {
         try (Database database = Database.open(databaseConfig)) {
             JsonResponseWriter responseWriter = new JsonResponseWriter(new ObjectMapper());
             HealthController healthController = new HealthController(responseWriter);
+            SessionResolver sessionResolver = SessionResolver.unavailable();
             ChatRoomService chatRoomService = new ChatRoomService(
-                    database.dataSource(), SessionResolver.unavailable(),
+                    database.dataSource(), sessionResolver,
                     new PostChatRepository(), new ChatRoomRepository()
             );
             ChatRoomController chatRoomController = new ChatRoomController(chatRoomService, responseWriter);
-            Router router = new Router(healthController, responseWriter, chatRoomController);
+            ChatHistoryService chatHistoryService = new ChatHistoryService(
+                    database.dataSource(), sessionResolver, new ChatHistoryRepository()
+            );
+            ChatHistoryController chatHistoryController = new ChatHistoryController(chatHistoryService, responseWriter);
+            Router router = new Router(healthController, responseWriter, chatRoomController, chatHistoryController);
             JettyServer server = new JettyServer(serverConfig, router);
             Thread shutdownHook = new Thread(
                     () -> stopApplication(server, database),

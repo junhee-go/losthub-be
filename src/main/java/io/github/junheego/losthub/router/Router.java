@@ -2,6 +2,7 @@ package io.github.junheego.losthub.router;
 
 import io.github.junheego.losthub.controller.HealthController;
 import io.github.junheego.losthub.controller.ChatRoomController;
+import io.github.junheego.losthub.controller.ChatHistoryController;
 import io.github.junheego.losthub.controller.JsonResponseWriter;
 import io.github.junheego.losthub.dto.ErrorResponse;
 import io.github.junheego.losthub.exception.ApplicationException;
@@ -27,10 +28,13 @@ public final class Router extends Handler.Abstract {
 
     private static final String HEALTH_PATH = "/health";
     private static final Pattern CHAT_ROOM_PATH = Pattern.compile("/posts/([^/]+)/chat-room");
+    private static final String CHAT_ROOMS_PATH = "/chat-rooms";
+    private static final Pattern CHAT_MESSAGES_PATH = Pattern.compile("/chat-rooms/([^/]+)/messages");
 
     private final HealthController healthController;
     private final JsonResponseWriter responseWriter;
     private final ChatRoomController chatRoomController;
+    private final ChatHistoryController chatHistoryController;
 
     /**
      * 상태 확인 controller와 공통 JSON writer를 사용하는 router를 생성한다.
@@ -52,9 +56,22 @@ public final class Router extends Handler.Abstract {
      */
     public Router(HealthController healthController, JsonResponseWriter responseWriter,
                   ChatRoomController chatRoomController) {
+        this(healthController, responseWriter, chatRoomController, null);
+    }
+
+    /**
+     * 채팅방 생성과 기존 내역 조회를 함께 처리하는 router를 생성한다.
+     * @param healthController 상태 확인 controller
+     * @param responseWriter 공통 응답 writer
+     * @param chatRoomController 생성 controller, 미연결이면 {@code null}
+     * @param chatHistoryController 조회 controller, 미연결이면 {@code null}
+     */
+    public Router(HealthController healthController, JsonResponseWriter responseWriter,
+                  ChatRoomController chatRoomController, ChatHistoryController chatHistoryController) {
         this.healthController = Objects.requireNonNull(healthController, "healthController");
         this.responseWriter = Objects.requireNonNull(responseWriter, "responseWriter");
         this.chatRoomController = chatRoomController;
+        this.chatHistoryController = chatHistoryController;
     }
 
     /**
@@ -74,8 +91,8 @@ public final class Router extends Handler.Abstract {
                 int status = switch (exception.reason()) {
                     case INVALID_REQUEST -> 400;
                     case UNAUTHORIZED -> 401;
-                    case SELF_CHAT_NOT_ALLOWED -> 403;
-                    case POST_NOT_FOUND -> 404;
+                    case SELF_CHAT_NOT_ALLOWED, CHAT_ROOM_ACCESS_DENIED -> 403;
+                    case POST_NOT_FOUND, CHAT_ROOM_NOT_FOUND -> 404;
                     case POST_NOT_ACTIVE -> 409;
                     case AUTHENTICATION_UNAVAILABLE -> 503;
                 };
@@ -95,6 +112,20 @@ public final class Router extends Handler.Abstract {
 
     private void route(Request request, Response response, Callback callback) throws Exception {
         String path = Request.getPathInContext(request);
+        Matcher messagesPath = CHAT_MESSAGES_PATH.matcher(path);
+        if (chatHistoryController != null && (CHAT_ROOMS_PATH.equals(path) || messagesPath.matches())) {
+            if (!HttpMethod.GET.is(request.getMethod())) {
+                writeMethodNotAllowed(response, callback, HttpMethod.GET);
+                return;
+            }
+            response.getHeaders().put(HttpHeader.CACHE_CONTROL, "no-store");
+            if (CHAT_ROOMS_PATH.equals(path)) {
+                chatHistoryController.listRooms(request, response, callback);
+            } else {
+                chatHistoryController.listMessages(request, response, callback, messagesPath.group(1));
+            }
+            return;
+        }
         Matcher chatRoomPath = CHAT_ROOM_PATH.matcher(path);
         if (chatRoomController != null && chatRoomPath.matches()) {
             if (!HttpMethod.POST.is(request.getMethod())) {
