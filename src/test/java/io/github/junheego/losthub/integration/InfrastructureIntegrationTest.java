@@ -58,6 +58,9 @@ class InfrastructureIntegrationTest {
         var ids = parallel(12, i -> rooms.openRoom("inquirer",10).room().roomId());
         assertEquals(1, new HashSet<>(ids).size());
         long room = ids.get(0);
+        var opened = rooms.openRoom("inquirer",10).room();
+        assertEquals("fixture_author", opened.authorUsername());
+        assertEquals("fixture_inquirer", opened.inquirerUsername());
         var messages = new ChatMessageService(source,SESSIONS);
         var results = parallel(12, i -> messages.send("inquirer",room,"same-request","실제 MySQL 😀\n메시지"));
         assertEquals(1,results.stream().filter(ChatMessageService.SendResult::created).count());
@@ -67,6 +70,10 @@ class InfrastructureIntegrationTest {
         messages.send("author",room,"case","first");
         messages.send("author",room,"CASE","second");
         var history = new ChatHistoryService(source,SESSIONS,new ChatHistoryRepository());
+        var listed = history.listRooms("author",null,100).rooms().stream()
+                .filter(view -> view.room().roomId() == room).findFirst().orElseThrow().room();
+        assertEquals("fixture_author", listed.authorUsername());
+        assertEquals("fixture_inquirer", listed.inquirerUsername());
         var page = history.recoverMessages("inquirer",room,0,2);
         assertEquals(2,page.messages().size()); assertTrue(page.hasMore());
         var tail = history.recoverMessages("inquirer",room,page.nextAfterMessageId(),2);
@@ -206,7 +213,7 @@ class InfrastructureIntegrationTest {
         }
     }
 
-    private ChatRoomService rooms() { return new ChatRoomService(source,SESSIONS,new PostChatRepository(),new ChatRoomRepository()); }
+    private ChatRoomService rooms() { return new ChatRoomService(source,SESSIONS,new PostChatRepository(),new ChatRoomRepository(),new UserRepository()); }
     private void execute(String sql)throws java.sql.SQLException { try(var c=source.getConnection();var s=c.createStatement()) { s.execute(sql); } }
     private <T> List<T> parallel(int count,Job<T> job)throws Exception {
         var pool=Executors.newFixedThreadPool(count);

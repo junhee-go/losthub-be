@@ -49,7 +49,7 @@ class AuthPostIntegrationTest {
         var reader = new JsonRequestReader(mapper);
         var auth = new AuthController(new AuthService(db, users, sessions, resolver, new PasswordHasher(), clock), reader, writer);
         var post = new PostController(new PostService(db, posts, resolver, clock), reader, writer, clock);
-        var chat = new ChatRoomController(new ChatRoomService(db, resolver, new PostChatRepository(), new ChatRoomRepository()), writer);
+        var chat = new ChatRoomController(new ChatRoomService(db, resolver, new PostChatRepository(), new ChatRoomRepository(), users), writer);
         var history = new ChatHistoryController(new ChatHistoryService(db, resolver, new ChatHistoryRepository()), writer);
         imageStorage = new io.github.junheego.losthub.support.PostImageFixture.MemoryStorage();
         imageService = new PostImageService(db, resolver, imageStorage);

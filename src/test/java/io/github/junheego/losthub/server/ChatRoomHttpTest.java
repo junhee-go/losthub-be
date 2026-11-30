@@ -59,7 +59,8 @@ class ChatRoomHttpTest {
     void createsWith201AndReusesWith200IgnoringClientSuppliedIdentity() throws Exception {
         HttpRequest request = HttpRequest.newBuilder(baseUri.resolve("/posts/10/chat-room"))
                 .header("Authorization", "Bearer inquirer-session")
-                .POST(HttpRequest.BodyPublishers.ofString("{\"inquirerId\":999,\"authorId\":999}"))
+                .POST(HttpRequest.BodyPublishers.ofString("{\"inquirerId\":999,\"authorId\":999,"
+                        + "\"authorUsername\":\"spoofed\",\"inquirerUsername\":\"spoofed\"}"))
                 .build();
         var created = client.send(request, HttpResponse.BodyHandlers.ofString());
         var reused = send("POST", "/posts/10/chat-room", "bearer inquirer-session");
@@ -69,6 +70,9 @@ class ChatRoomHttpTest {
         assertEquals(created.body(), reused.body());
         assertEquals(2, body(created).get("inquirerId").asLong());
         assertEquals(1, body(created).get("authorId").asLong());
+        assertEquals("author", body(created).get("authorUsername").asText());
+        assertEquals("inquirer", body(created).get("inquirerUsername").asText());
+        assertFalse(created.body().contains("password"));
         assertEquals("application/json; charset=UTF-8", created.headers()
                 .firstValue("Content-Type").orElseThrow());
         assertEquals(1, fixture.roomCount());

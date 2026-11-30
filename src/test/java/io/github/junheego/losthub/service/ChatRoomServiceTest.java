@@ -4,6 +4,7 @@ import io.github.junheego.losthub.exception.ApplicationException;
 import io.github.junheego.losthub.session.SessionResolver;
 import io.github.junheego.losthub.repository.ChatRoomRepository;
 import io.github.junheego.losthub.repository.PostChatRepository;
+import io.github.junheego.losthub.repository.UserRepository;
 import io.github.junheego.losthub.support.ChatRoomFixture;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -54,10 +55,33 @@ class ChatRoomServiceTest {
         assertEquals(10, created.room().postId());
         assertEquals(1, created.room().authorId());
         assertEquals(2, created.room().inquirerId());
+        assertEquals("author", created.room().authorUsername());
+        assertEquals("inquirer", created.room().inquirerUsername());
         assertFalse(created.room().readOnly());
         assertFalse(Instant.parse(created.room().createdAt()).isBefore(before));
         assertFalse(Instant.parse(created.room().createdAt()).isAfter(Instant.now().plusSeconds(1)));
         assertEquals(1, fixture.roomCount());
+    }
+
+    @Test
+    void reusedReadonlyRoomLoadsCurrentNamesAndPreservesMissingLegacyUser() throws Exception {
+        long roomId = fixture.service.openRoom("inquirer-session", 10).room().roomId();
+        fixture.execute("UPDATE users SET username = '새이름' WHERE id = 1");
+        fixture.execute("DELETE FROM users WHERE id = 2");
+        fixture.execute("UPDATE posts SET status = 'COMPLETED' WHERE id = 10");
+        var room = fixture.service.openRoom("inquirer-session", 10).room();
+        assertEquals(roomId, room.roomId());
+        assertEquals("새이름", room.authorUsername());
+        assertNull(room.inquirerUsername());
+        assertTrue(room.readOnly());
+    }
+
+    @Test
+    void usernameLookupFailureRollsBackNewRoom() throws Exception {
+        fixture.execute("DROP TABLE users");
+        assertThrows(SQLException.class, () -> fixture.service.openRoom("inquirer-session", 10));
+        assertEquals(0, fixture.roomCount());
+        assertEquals(0, fixture.dataSource.getHikariPoolMXBean().getActiveConnections());
     }
 
     @Test
@@ -206,7 +230,7 @@ class ChatRoomServiceTest {
                     }
                 });
         var service = new ChatRoomService(failingDataSource, session -> OptionalLong.of(2),
-                new PostChatRepository(), new ChatRoomRepository());
+                new PostChatRepository(), new ChatRoomRepository(), new UserRepository());
 
         assertThrows(SQLException.class, () -> service.openRoom("inquirer-session", 10));
         assertTrue(rolledBack.get());
