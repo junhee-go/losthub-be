@@ -4,6 +4,7 @@ import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import io.github.junheego.losthub.repository.ChatRoomRepository;
 import io.github.junheego.losthub.repository.PostChatRepository;
+import io.github.junheego.losthub.repository.UserRepository;
 import io.github.junheego.losthub.service.ChatRoomService;
 import io.github.junheego.losthub.session.SessionResolver;
 import org.flywaydb.core.Flyway;
@@ -29,6 +30,8 @@ public final class ChatRoomFixture implements AutoCloseable {
         config.setMinimumIdle(1);
         dataSource = new HikariDataSource(config);
         Flyway.configure().dataSource(dataSource).locations("classpath:db/migration").target("4").load().migrate();
+        execute("CREATE TABLE users (id BIGINT PRIMARY KEY, username VARCHAR(20) NOT NULL)");
+        execute("INSERT INTO users (id, username) VALUES (1, 'author'), (2, 'inquirer'), (3, 'other')");
         execute("CREATE TABLE posts (id BIGINT PRIMARY KEY, author_id BIGINT NOT NULL, "
                 + "status VARCHAR(20) NOT NULL, deleted_at TIMESTAMP NULL)");
         execute("INSERT INTO posts (id, author_id, status) VALUES (10, 1, 'ACTIVE'), (20, 1, 'ACTIVE')");
@@ -41,7 +44,8 @@ public final class ChatRoomFixture implements AutoCloseable {
     }
 
     public ChatRoomService serviceWith(SessionResolver resolver) {
-        return new ChatRoomService(dataSource, resolver, new PostChatRepository(), new ChatRoomRepository());
+        return new ChatRoomService(dataSource, resolver, new PostChatRepository(), new ChatRoomRepository(),
+                new UserRepository());
     }
 
     public void execute(String sql) throws SQLException {

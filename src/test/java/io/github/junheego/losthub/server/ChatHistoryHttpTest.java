@@ -64,6 +64,9 @@ class ChatHistoryHttpTest {
         JsonNode page = body(response);
         assertEquals(1, page.get("rooms").size());
         assertEquals(fixture.newestRoom, page.at("/rooms/0/room/roomId").asLong());
+        assertEquals("author", page.at("/rooms/0/room/authorUsername").asText());
+        assertEquals("inquirer", page.at("/rooms/0/room/inquirerUsername").asText());
+        assertFalse(response.body().contains("password"));
         assertTrue(page.at("/rooms/0/lastMessage").isNull());
         assertTrue(page.get("hasMore").asBoolean());
         String cursor = Long.toString(page.get("nextBeforeRoomId").asLong());
@@ -73,6 +76,15 @@ class ChatHistoryHttpTest {
         assertEquals("마지막 메시지 😀", second.at("/rooms/0/lastMessage/content").asText());
         assertFalse(second.get("hasMore").asBoolean());
         assertTrue(second.get("nextBeforeRoomId").isNull());
+    }
+
+    @Test
+    void authorSeesEachInquirersNameAndUnrelatedCallerGetsNoParticipantNames() throws Exception {
+        var author = body(send("GET", "/chat-rooms", "Bearer author-session"));
+        assertEquals("other", author.at("/rooms/1/room/inquirerUsername").asText());
+        assertEquals("inquirer", author.at("/rooms/2/room/inquirerUsername").asText());
+        var outsider = body(send("GET", "/chat-rooms", "Bearer outsider-session"));
+        assertEquals(0, outsider.get("rooms").size());
     }
 
     @Test

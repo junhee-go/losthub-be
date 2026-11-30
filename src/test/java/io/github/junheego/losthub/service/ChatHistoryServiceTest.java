@@ -36,8 +36,26 @@ class ChatHistoryServiceTest {
                 inquirer.rooms().stream().map(view -> view.room().roomId()).toList());
         assertEquals(1, fixture.history.listRooms("other-session", null, 100).rooms().size());
         assertEquals(1, author.rooms().get(0).room().authorId());
+        assertEquals("author", inquirer.rooms().get(0).room().authorUsername());
+        assertEquals("inquirer", inquirer.rooms().get(0).room().inquirerUsername());
+        assertEquals("other", author.rooms().get(1).room().inquirerUsername());
         assertFalse(author.hasMore());
         assertNull(author.nextBeforeRoomId());
+    }
+
+    @Test
+    void missingLegacyUserDoesNotHideReadonlyRoomOrMessages() throws Exception {
+        fixture.message(fixture.firstRoom, 2, "preserved");
+        fixture.rooms.execute("DELETE FROM users WHERE id = 2");
+        fixture.rooms.execute("UPDATE users SET username = '새이름' WHERE id = 1");
+        fixture.rooms.execute("UPDATE posts SET status = 'COMPLETED', deleted_at = CURRENT_TIMESTAMP WHERE id = 10");
+        var room = fixture.history.listRooms("author-session", null, 100).rooms().stream()
+                .filter(view -> view.room().roomId() == fixture.firstRoom).findFirst().orElseThrow();
+        assertEquals("새이름", room.room().authorUsername());
+        assertNull(room.room().inquirerUsername());
+        assertTrue(room.room().readOnly());
+        assertEquals("preserved", room.lastMessage().content());
+        assertEquals(1, fixture.history.listMessages("author-session", fixture.firstRoom, null, 20).messages().size());
     }
 
     @Test

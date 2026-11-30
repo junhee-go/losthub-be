@@ -44,7 +44,7 @@ public final class ChatHistoryService {
      * @param sessionId 비밀 서버 세션 ID
      * @param beforeRoomId 배타적 방 ID 커서, 첫 페이지면 {@code null}
      * @param limit 페이지 크기로 1부터 100까지
-     * @return 방 목록과 마지막 메시지 및 다음 페이지 정보
+     * @return 참여자 표시용 회원 아이디를 포함한 방 목록과 마지막 메시지 및 다음 페이지 정보
      * @throws ApplicationException 인증 실패 또는 페이지 값이 잘못된 경우
      * @throws SQLException DB 조회 실패 시
      */
@@ -164,7 +164,7 @@ public final class ChatHistoryService {
     private static ChatRoomResponse roomResponse(ChatRoomOverview view) {
         var room = view.room();
         return new ChatRoomResponse(room.id(), room.postId(), view.authorId(), room.inquirerId(),
-                room.createdAt().toString(), view.readOnly());
+                room.createdAt().toString(), view.readOnly(), view.authorUsername(), view.inquirerUsername());
     }
 
     private static ChatMessageResponse messageResponse(ChatMessage message) {

@@ -6,6 +6,7 @@ import io.github.junheego.losthub.dto.ChatRoomResponse;
 import io.github.junheego.losthub.exception.ApplicationException;
 import io.github.junheego.losthub.repository.ChatRoomRepository;
 import io.github.junheego.losthub.repository.PostChatRepository;
+import io.github.junheego.losthub.repository.UserRepository;
 import io.github.junheego.losthub.session.SessionResolver;
 
 import javax.sql.DataSource;
@@ -25,6 +26,7 @@ public final class ChatRoomService {
     private final SessionAuthenticationService authentication;
     private final PostChatRepository posts;
     private final ChatRoomRepository rooms;
+    private final UserRepository users;
 
     /**
      * 데이터베이스와 실제 로그인 시스템의 세션 조회를 사용하는 서비스를 생성한다.
@@ -33,13 +35,15 @@ public final class ChatRoomService {
      * @param sessionResolver 로그인 담당 코드가 제공하는 세션 검증 연결 지점
      * @param posts 게시글 상태 조회 저장소
      * @param rooms 채팅방 저장소
+     * @param users 참여자 표시용 회원 아이디 조회 저장소
      */
     public ChatRoomService(DataSource dataSource, SessionResolver sessionResolver,
-                           PostChatRepository posts, ChatRoomRepository rooms) {
+                           PostChatRepository posts, ChatRoomRepository rooms, UserRepository users) {
         this.dataSource = Objects.requireNonNull(dataSource, "dataSource");
         this.authentication = new SessionAuthenticationService(sessionResolver);
         this.posts = Objects.requireNonNull(posts, "posts");
         this.rooms = Objects.requireNonNull(rooms, "rooms");
+        this.users = Objects.requireNonNull(users, "users");
     }
 
     /**
@@ -50,7 +54,7 @@ public final class ChatRoomService {
      *
      * @param sessionId 서버가 발급한 비밀 세션 ID
      * @param postId 양수 게시글 ID
-     * @return 새 방이면 {@code created}가 참인 결과, 기존 방이면 거짓인 결과
+     * @return 참여자 표시용 회원 아이디와 새 방 생성 여부를 포함한 결과
      * @throws ApplicationException 인증 미연결·미인증·잘못된 ID·본인 문의·게시글 없음·생성 불가 상태인 경우
      * @throws SQLException 데이터베이스 연결·조회·쓰기·커밋에 실패한 경우
      */
@@ -79,11 +83,14 @@ public final class ChatRoomService {
                     }
                     room = rooms.insert(connection, postId, inquirerId);
                 }
-                connection.commit();
-                return new OpenResult(new ChatRoomResponse(
+                var response = new ChatRoomResponse(
                         room.id(), room.postId(), post.authorId(), room.inquirerId(),
-                        room.createdAt().toString(), !post.allowsNewRoom()
-                ), created);
+                        room.createdAt().toString(), !post.allowsNewRoom(),
+                        users.findUsernameById(connection, post.authorId()).orElse(null),
+                        users.findUsernameById(connection, room.inquirerId()).orElse(null)
+                );
+                connection.commit();
+                return new OpenResult(response, created);
             } catch (SQLException | RuntimeException failure) {
                 try {
                     connection.rollback();
