@@ -18,6 +18,147 @@ import static io.github.junheego.losthub.exception.ApplicationException.Reason.*
 import static org.junit.jupiter.api.Assertions.*;
 
 class PostImageServiceTest {
+    @Test void authorDeletesOnlySelectedImageAndReusesReleasedSlot() throws Exception {
+        try (var f = new PostImageFixture()) {
+            var first = f.service.upload("author", 10, "a.png", "image/png", PostImageFixture.image("png"));
+            var second = f.service.upload("author", 10, "b.png", "image/png", PostImageFixture.image("png"));
+            var third = f.service.upload("author", 10, "c.png", "image/png", PostImageFixture.image("png"));
+            assertTrue(f.service.delete("author", 10, second.imageId()));
+            assertEquals(java.util.List.of(first.imageId(), third.imageId()),
+                    f.service.list("viewer", 10).stream().map(i -> i.imageId()).toList());
+            reason(IMAGE_NOT_FOUND, () -> f.service.read("viewer", 10, second.imageId()));
+            reason(IMAGE_NOT_FOUND, () -> f.service.delete("author", 10, second.imageId()));
+            assertEquals(2, f.rows());
+            assertEquals(2, f.storage.objects.size());
+            f.service.upload("author", 10, "replacement.png", "image/png", PostImageFixture.image("png"));
+            assertEquals(3, f.rows());
+            assertEquals(3, f.storage.objects.size());
+            assertEquals(0, f.rooms.dataSource.getHikariPoolMXBean().getActiveConnections());
+        }
+    }
+
+    @Test void deletionRejectsInvalidSessionsOwnersStatesAndForeignImagesWithoutSideEffects() throws Exception {
+        try (var f = new PostImageFixture()) {
+            var image = f.service.upload("author", 10, "p.png", "image/png", PostImageFixture.image("png"));
+            reason(UNAUTHORIZED, () -> f.service.delete(null, 10, image.imageId()));
+            reason(POST_ACCESS_DENIED, () -> f.service.delete("viewer", 10, image.imageId()));
+            reason(INVALID_REQUEST, () -> f.service.delete("author", 10, 0));
+            reason(INVALID_REQUEST, () -> f.service.delete("author", 0, image.imageId()));
+            reason(IMAGE_NOT_FOUND, () -> f.service.delete("author", 20, image.imageId()));
+            reason(IMAGE_NOT_FOUND, () -> f.service.delete("author", 10, Long.MAX_VALUE));
+            f.rooms.execute("UPDATE posts SET status='COMPLETED' WHERE id=10");
+            reason(POST_NOT_ACTIVE, () -> f.service.delete("author", 10, image.imageId()));
+            f.rooms.execute("UPDATE posts SET deleted_at=CURRENT_TIMESTAMP WHERE id=10");
+            reason(POST_NOT_FOUND, () -> f.service.delete("author", 10, image.imageId()));
+            f.service.cleanupExpired();
+            assertEquals(1, f.rows());
+            assertEquals(1, f.storage.objects.size());
+        }
+    }
+
+    @Test void deferredDeletionIsHiddenRetainsSlotAndSurvivesRestart() throws Exception {
+        try (var f = new PostImageFixture()) {
+            var image = f.service.upload("author", 10, "p.png", "image/png", PostImageFixture.image("png"));
+            f.service.upload("author", 10, "b.png", "image/png", PostImageFixture.image("png"));
+            f.service.upload("author", 10, "c.png", "image/png", PostImageFixture.image("png"));
+            f.storage.failDelete = true;
+            assertFalse(f.service.delete("author", 10, image.imageId()));
+            assertFalse(f.service.delete("author", 10, image.imageId()));
+            assertEquals(2, f.service.list("viewer", 10).size());
+            reason(IMAGE_NOT_FOUND, () -> f.service.read("viewer", 10, image.imageId()));
+            reason(IMAGE_LIMIT_EXCEEDED, () -> f.service.upload("author", 10, "d.png", "image/png", PostImageFixture.image("png")));
+            assertEquals(3, f.rows());
+            assertEquals(3, f.storage.objects.size());
+            f.storage.failDelete = false;
+            // Accepted deletion remains cleanup-owned even if the post is later completed/deleted.
+            f.rooms.execute("UPDATE posts SET status='COMPLETED',deleted_at=CURRENT_TIMESTAMP WHERE id=10");
+            try (var restarted = new PostImageService(f.rooms.dataSource, token -> OptionalLong.of(1), f.storage)) {
+                restarted.cleanupExpired();
+            }
+            assertEquals(2, f.rows());
+            assertEquals(2, f.storage.objects.size());
+        }
+    }
+
+    @Test void deletionRetryFinishesPendingCleanupAndPendingUploadsCannotBeDeleted() throws Exception {
+        try (var f = new PostImageFixture()) {
+            var image = f.service.upload("author", 10, "p.png", "image/png", PostImageFixture.image("png"));
+            f.storage.failDelete = true;
+            assertFalse(f.service.delete("author", 10, image.imageId()));
+            f.storage.failDelete = false;
+            assertTrue(f.service.delete("author", 10, image.imageId()));
+            assertEquals(0, f.rows());
+            f.rooms.execute("INSERT INTO post_images(id,post_id,slot_no,object_key,content_type,byte_size,state) "
+                    + "VALUES(1000,10,1,'post-images/in-flight.png','image/png',1,'PENDING')");
+            reason(IMAGE_NOT_FOUND, () -> f.service.delete("author", 10, 1000));
+            assertEquals(1, f.rows());
+        }
+    }
+
+    @Test void deletionCommitFailureNeverDeletesObjectBeforeDurableIntent() throws Exception {
+        for (boolean alreadyCommitted : new boolean[]{false, true}) {
+            try (var f = new PostImageFixture()) {
+                var image = f.service.upload("author", 10, "p.png", "image/png", PostImageFixture.image("png"));
+                var count = new AtomicInteger();
+                var source = wrapped(f.rooms.dataSource, (connection, method) -> {
+                    if (method.equals("commit") && count.incrementAndGet() == 1) {
+                        if (alreadyCommitted) connection.commit();
+                        throw new SQLException("Injected deletion intent commit failure");
+                    }
+                });
+                try (var service = new PostImageService(source, token -> OptionalLong.of(1), f.storage)) {
+                    assertThrows(SQLException.class, () -> service.delete("author", 10, image.imageId()));
+                }
+                assertEquals(1, f.storage.objects.size());
+                assertEquals(alreadyCommitted ? 0 : 1, f.service.list("viewer", 10).size());
+                f.service.cleanupExpired();
+                assertEquals(alreadyCommitted ? 0 : 1, f.rows());
+                assertEquals(alreadyCommitted ? 0 : 1, f.storage.objects.size());
+                assertEquals(0, f.rooms.dataSource.getHikariPoolMXBean().getActiveConnections());
+            }
+        }
+    }
+
+    @Test void metadataDeleteFailureAfterObjectRemovalRemainsRetryable() throws Exception {
+        try (var f = new PostImageFixture()) {
+            var image = f.service.upload("author", 10, "p.png", "image/png", PostImageFixture.image("png"));
+            var commits = new AtomicInteger();
+            var source = wrapped(f.rooms.dataSource, (connection, method) -> {
+                if (method.equals("commit")) commits.incrementAndGet();
+                if (method.equals("prepareStatement") && commits.get() >= 2) {
+                    throw new SQLException("Injected metadata deletion failure");
+                }
+            });
+            try (var service = new PostImageService(source, token -> OptionalLong.of(1), f.storage)) {
+                assertFalse(service.delete("author", 10, image.imageId()));
+            }
+            assertEquals(1, f.rows());
+            assertTrue(f.storage.objects.isEmpty());
+            assertTrue(f.service.list("viewer", 10).isEmpty());
+            f.service.cleanupExpired();
+            assertEquals(0, f.rows());
+            assertEquals(0, f.rooms.dataSource.getHikariPoolMXBean().getActiveConnections());
+        }
+    }
+
+    @Test void acceptedDeletionFinishesEvenWhenPostCompletesBeforePhysicalCleanup() throws Exception {
+        try (var f = new PostImageFixture()) {
+            var image = f.service.upload("author", 10, "p.png", "image/png", PostImageFixture.image("png"));
+            var commits = new AtomicInteger();
+            var source = wrapped(f.rooms.dataSource, (connection, method) -> {
+                if (method.equals("commit") && commits.incrementAndGet() == 1) {
+                    connection.commit();
+                    f.rooms.execute("UPDATE posts SET status='COMPLETED' WHERE id=10");
+                }
+            });
+            try (var service = new PostImageService(source, token -> OptionalLong.of(1), f.storage)) {
+                assertTrue(service.delete("author", 10, image.imageId()));
+            }
+            assertEquals(0, f.rows());
+            assertTrue(f.storage.objects.isEmpty());
+        }
+    }
+
     @Test void metadataFailureAfterPutDeletesObjectAndReleasesConnection() throws Exception {
         try (var f = new PostImageFixture()) {
             f.rooms.execute("ALTER TABLE post_images ADD CONSTRAINT fail_ready CHECK(state <> 'READY')");
