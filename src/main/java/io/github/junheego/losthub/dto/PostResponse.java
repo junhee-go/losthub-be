@@ -7,6 +7,7 @@ import io.github.junheego.losthub.domain.*;
 public final class PostResponse {
     private final long postId;
     private final long authorId;
+    private final String authorUsername;
     private final PostType type;
     private final String itemName;
     private final String category;
@@ -25,6 +26,8 @@ public final class PostResponse {
      *
      * @param authorId authorId 값
      *
+     *
+     * @param authorUsername 작성자 표시용 로그인 아이디
      *
      * @param type type 값
      *
@@ -55,9 +58,10 @@ public final class PostResponse {
      *
      * @param imageUrls imageUrls 값
      */
-    public PostResponse(long postId, long authorId, PostType type, String itemName, String category, String location, String eventDate, String features, String description, PostStatus status, String createdAt, List<String> imageUrls) {
+    public PostResponse(long postId, long authorId, String authorUsername, PostType type, String itemName, String category, String location, String eventDate, String features, String description, PostStatus status, String createdAt, List<String> imageUrls) {
         this.postId = postId;
         this.authorId = authorId;
+        this.authorUsername = Objects.requireNonNull(authorUsername, "authorUsername");
         this.type = type;
         this.itemName = itemName;
         this.category = category;
@@ -77,6 +81,11 @@ public final class PostResponse {
      *
      * @return authorId 값 */
     public long getAuthorId() { return authorId; }
+    /**
+     * 게시글 작성자의 표시용 로그인 아이디를 반환한다.
+     * @return 정규화된 작성자 아이디, null이 아님
+     */
+    public String getAuthorUsername() { return authorUsername; }
     /** 값을 반환한다.
      *
      * @return type 값 */

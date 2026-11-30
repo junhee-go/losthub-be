@@ -4,6 +4,7 @@ import io.github.junheego.losthub.domain.*;
 import io.github.junheego.losthub.dto.*;
 import io.github.junheego.losthub.exception.ApplicationException;
 import io.github.junheego.losthub.repository.PostRepository;
+import io.github.junheego.losthub.repository.UserRepository;
 import io.github.junheego.losthub.session.SessionResolver;
 import javax.sql.DataSource;
 import java.sql.*;
@@ -15,6 +16,7 @@ import static io.github.junheego.losthub.exception.ApplicationException.Reason.*
 public final class PostService {
     private final DataSource dataSource;
     private final PostRepository posts;
+    private final UserRepository users = new UserRepository();
     private final SessionAuthenticationService authentication;
     private final Clock clock;
 
@@ -51,7 +53,11 @@ public final class PostService {
                 text(request.getDescription()), PostStatus.ACTIVE, now(), null, 0);
         try (Connection connection = dataSource.getConnection()) {
             connection.setAutoCommit(false);
-            try { Post saved = posts.save(connection, post); connection.commit(); return response(saved); }
+            try {
+                Post saved = posts.save(connection, post);
+                PostResponse result = response(connection, saved);
+                connection.commit(); return result;
+            }
             catch (SQLException | RuntimeException failure) { rollback(connection, failure); throw failure; }
         }
     }
@@ -69,7 +75,7 @@ public final class PostService {
      */
     public PostResponse getPost(long id, String sessionId) throws SQLException {
         authentication.requireUserId(sessionId);
-        try (Connection connection = dataSource.getConnection()) { return response(load(connection, id)); }
+        try (Connection connection = dataSource.getConnection()) { return response(connection, load(connection, id)); }
     }
 
     /**
@@ -89,7 +95,7 @@ public final class PostService {
         if (query.getStartDate() != null && query.getEndDate() != null && query.getStartDate().isAfter(query.getEndDate())) throw invalid("기간을 확인하세요.");
         String keyword = text(query.getKeyword()).replaceAll("(?U)\\s+", " ");
         query = new PostSearchRequest(keyword, query.getType(), text(query.getCategory()), text(query.getLocation()), query.getStartDate(), query.getEndDate());
-        try (Connection connection = dataSource.getConnection()) { return posts.search(connection, query).stream().map(this::response).toList(); }
+        try (Connection connection = dataSource.getConnection()) { return responses(connection, posts.search(connection, query)); }
     }
 
     /**
@@ -103,7 +109,7 @@ public final class PostService {
      */
     public List<PostResponse> getMyPosts(String sessionId) throws SQLException {
         long userId = authentication.requireUserId(sessionId);
-        try (Connection connection = dataSource.getConnection()) { return posts.findByAuthorId(connection, userId).stream().map(this::response).toList(); }
+        try (Connection connection = dataSource.getConnection()) { return responses(connection, posts.findByAuthorId(connection, userId)); }
     }
 
     /**
@@ -165,7 +171,8 @@ public final class PostService {
                             operation == 2 ? now() : null, current.getVersion());
                 }
                 if (!posts.update(connection, next)) throw new ApplicationException(POST_CONFLICT, "다른 요청으로 글이 변경되었습니다. 다시 조회하세요.");
-                connection.commit(); return response(next);
+                PostResponse result = response(connection, next);
+                connection.commit(); return result;
             } catch (SQLException | RuntimeException failure) { rollback(connection, failure); throw failure; }
         }
     }
@@ -188,8 +195,25 @@ public final class PostService {
     private static void rollback(Connection connection, Exception failure) {
         try { connection.rollback(); } catch (SQLException rollbackFailure) { failure.addSuppressed(rollbackFailure); }
     }
-    private PostResponse response(Post post) {
-        return new PostResponse(post.getPostId(), post.getAuthorId(), post.getType(), post.getItemName(), post.getCategory(), post.getLocation(),
+    private PostResponse response(Connection connection, Post post) throws SQLException {
+        return responses(connection, List.of(post)).get(0);
+    }
+
+    private List<PostResponse> responses(Connection connection, List<Post> rows) throws SQLException {
+        Set<Long> authorIds = new LinkedHashSet<>();
+        for (Post row : rows) authorIds.add(row.getAuthorId());
+        Map<Long, String> names = users.findUsernamesByIds(connection, authorIds);
+        List<PostResponse> result = new ArrayList<>();
+        for (Post row : rows) {
+            String username = names.get(row.getAuthorId());
+            if (username == null) throw new SQLException("게시글 작성자 정보를 찾을 수 없습니다.");
+            result.add(response(row, username));
+        }
+        return List.copyOf(result);
+    }
+
+    private PostResponse response(Post post, String authorUsername) {
+        return new PostResponse(post.getPostId(), post.getAuthorId(), authorUsername, post.getType(), post.getItemName(), post.getCategory(), post.getLocation(),
                 post.getEventDate() == null ? null : post.getEventDate().toString(), post.getFeatures(), post.getDescription(), post.getStatus(),
                 post.getCreatedAt().toInstant(ZoneOffset.UTC).toString(), List.of());
     }

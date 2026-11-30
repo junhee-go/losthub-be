@@ -2,7 +2,7 @@ package io.github.junheego.losthub.repository;
 
 import io.github.junheego.losthub.domain.User;
 import java.sql.*;
-import java.util.Optional;
+import java.util.*;
 
 /** 서비스가 소유하는 연결로 회원 SQL을 실행한다. */
 public final class UserRepository {
@@ -37,6 +37,39 @@ public final class UserRepository {
      */
     public Optional<User> findById(Connection connection, long id) throws SQLException {
         return find(connection, "id", id);
+    }
+
+    /**
+     * 회원 ID별 표시용 아이디를 묶어서 조회한다. 비밀번호 해시는 조회하지 않는다.
+     *
+     * <p>중복 ID는 한 번만 조회하고 최대 500개씩 나누어 실행한다. 빈 입력은 SQL 없이
+     * 빈 맵을 반환하며 존재하지 않는 회원은 결과에서 제외한다. 연결과 트랜잭션은 호출자가 소유한다.</p>
+     * @param connection 서비스 소유 연결
+     * @param ids 조회할 양수 회원 ID 모음, null이 아님
+     * @return 회원 ID와 정규화된 아이디의 수정 불가 맵
+     * @throws IllegalArgumentException ID가 null이거나 양수가 아닌 경우
+     * @throws NullPointerException ID 모음이 null인 경우
+     * @throws SQLException 조회 실패
+     */
+    public Map<Long, String> findUsernamesByIds(Connection connection, Collection<Long> ids) throws SQLException {
+        var unique = new LinkedHashSet<>(Objects.requireNonNull(ids, "ids"));
+        if (unique.stream().anyMatch(id -> id == null || id <= 0)) {
+            throw new IllegalArgumentException("회원 ID는 양수여야 합니다.");
+        }
+        var values = new ArrayList<>(unique);
+        Map<Long, String> names = new HashMap<>();
+        for (int start = 0; start < values.size(); start += 500) {
+            var batch = values.subList(start, Math.min(start + 500, values.size()));
+            String placeholders = String.join(",", Collections.nCopies(batch.size(), "?"));
+            try (PreparedStatement statement = connection.prepareStatement(
+                    "SELECT id, username FROM users WHERE id IN (" + placeholders + ")")) {
+                for (int i = 0; i < batch.size(); i++) statement.setLong(i + 1, batch.get(i));
+                try (ResultSet result = statement.executeQuery()) {
+                    while (result.next()) names.put(result.getLong("id"), result.getString("username"));
+                }
+            }
+        }
+        return Map.copyOf(names);
     }
 
     private Optional<User> find(Connection connection, String column, Object value) throws SQLException {
