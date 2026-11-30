@@ -92,6 +92,34 @@ class AuthPostIntegrationTest {
         error(send("GET", "/posts", null, sid), 401, "UNAUTHORIZED");
         error(send("GET", "/chat-rooms", null, sid), 401, "UNAUTHORIZED");
     }
+    @Test void postResponsesShowTheAuthorsUsernameInsteadOfTheViewers() throws Exception {
+        String author = account("Junseo"), viewer = account("junhee");
+        var created = send("POST", "/posts", "{\"itemName\":\"지갑\"}", author);
+        assertEquals(201, created.statusCode(), created.body());
+        JsonNode own = json(created);
+        long id = own.get("postId").asLong();
+        assertEquals("junseo", own.path("authorUsername").asText());
+        long other = create(viewer, "{\"itemName\":\"우산\"}");
+        JsonNode detail = json(send("GET", "/posts/" + id, null, viewer));
+        assertEquals("junseo", detail.path("authorUsername").asText());
+        assertEquals(own.get("authorId"), detail.get("authorId"));
+        assertFalse(detail.has("password")); assertFalse(detail.has("passwordHash"));
+        JsonNode found = json(send("GET", "/posts", null, viewer));
+        assertEquals("junhee", found.get(0).path("authorUsername").asText());
+        assertEquals(other, found.get(0).path("postId").asLong());
+        assertEquals("junseo", found.get(1).path("authorUsername").asText());
+        assertEquals("junseo", json(send("GET", "/posts/mine", null, author)).get(0).path("authorUsername").asText());
+        assertTrue(json(send("GET", "/posts?keyword=notfound", null, viewer)).isEmpty());
+        var updated = send("PUT", "/posts/" + id, "{\"itemName\":\"갈색 지갑\"}", author);
+        assertEquals(200, updated.statusCode(), updated.body());
+        assertEquals("junseo", json(updated).path("authorUsername").asText());
+        error(send("POST", "/posts", "{\"itemName\":\"가짜\",\"authorUsername\":\"junhee\"}", author), 400, "INVALID_REQUEST");
+        assertEquals(200, send("POST", "/posts/" + id + "/complete", null, author).statusCode());
+        assertEquals("junseo", json(send("GET", "/posts/" + id, null, viewer)).path("authorUsername").asText());
+        error(send("GET", "/posts/" + id, null, null), 401, "UNAUTHORIZED");
+        assertEquals(200, send("DELETE", "/posts/" + id, null, author).statusCode());
+        error(send("GET", "/posts/" + id, null, viewer), 404, "POST_NOT_FOUND");
+    }
     @Test void defaultsExplicitClearedDateAndIsoTimestamp() throws Exception {
         String sid = account("junseo");
         long first = create(sid, "{\"itemName\":\"에어팟\"}");
