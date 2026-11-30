@@ -71,6 +71,57 @@ class PostImageHttpTest {
         assertEquals(200,send("GET","/health",null,null,null,null,false).statusCode());
     }
 
+    @Test void deleteRemovesSelectedImageAndAllowsReplacementWithoutChangingThePost() throws Exception {
+        var created = send("POST","/posts/10/images","author","p.png","image/png",PostImageFixture.image("png"),false);
+        String path = mapper.readTree(created.body()).path("url").asText();
+        var removed = send("DELETE",path,"author",null,null,null,false);
+        assertEquals(204,removed.statusCode());
+        assertEquals(0,removed.body().length);
+        assertEquals("no-store",removed.headers().firstValue("Cache-Control").orElseThrow());
+        assertEquals(0,mapper.readTree(send("GET","/posts/10/images","viewer",null,null,null,false).body()).path("images").size());
+        assertEquals(404,send("GET",path,"viewer",null,null,null,false).statusCode());
+        assertEquals(404,send("DELETE",path,"author",null,null,null,false).statusCode());
+        assertTrue(f.storage.objects.isEmpty());
+        assertEquals(201,send("POST","/posts/10/images","author","new.png","image/png",PostImageFixture.image("png"),false).statusCode());
+    }
+
+    @Test void deleteValidatesAuthOwnershipStateIdsQueryAndMethods() throws Exception {
+        var created = send("POST","/posts/10/images","author","p.png","image/png",PostImageFixture.image("png"),false);
+        long id = mapper.readTree(created.body()).path("imageId").asLong();
+        String path = "/posts/10/images/"+id;
+        assertEquals(401,send("DELETE",path,null,null,null,null,false).statusCode());
+        var denied = send("DELETE",path,"viewer",null,null,null,false);
+        assertEquals(403,denied.statusCode());
+        assertEquals("POST_ACCESS_DENIED",mapper.readTree(denied.body()).path("code").asText());
+        assertEquals(400,send("DELETE","/posts/10/images/0","author",null,null,null,false).statusCode());
+        assertEquals(400,send("DELETE",path+"?key=other","author",null,null,null,false).statusCode());
+        assertEquals(404,send("DELETE","/posts/20/images/"+id,"author",null,null,null,false).statusCode());
+        var unsupported = send("PUT",path,"author",null,null,null,false);
+        assertEquals(405,unsupported.statusCode());
+        assertEquals("GET, DELETE",unsupported.headers().firstValue("Allow").orElseThrow());
+        f.rooms.execute("UPDATE posts SET status='COMPLETED' WHERE id=10");
+        assertEquals(409,send("DELETE",path,"author",null,null,null,false).statusCode());
+        f.rooms.execute("UPDATE posts SET deleted_at=CURRENT_TIMESTAMP WHERE id=10");
+        assertEquals(404,send("DELETE",path,"author",null,null,null,false).statusCode());
+        assertEquals(1,f.storage.objects.size());
+    }
+
+    @Test void failedPhysicalDeleteReturnsAcceptedAndCleanupRemovesOnlyThatObject() throws Exception {
+        var created = send("POST","/posts/10/images","author","p.png","image/png",PostImageFixture.image("png"),false);
+        String path = mapper.readTree(created.body()).path("url").asText();
+        f.storage.failDelete = true;
+        var pending = send("DELETE",path,"author",null,null,null,false);
+        assertEquals(202,pending.statusCode());
+        assertEquals("DELETING",mapper.readTree(pending.body()).path("status").asText());
+        assertEquals(404,send("GET",path,"author",null,null,null,false).statusCode());
+        assertEquals(1,f.rows());
+        assertEquals(1,f.storage.objects.size());
+        f.storage.failDelete = false;
+        f.service.cleanupExpired();
+        assertEquals(0,f.rows());
+        assertTrue(f.storage.objects.isEmpty());
+    }
+
     private HttpResponse<byte[]> send(String method,String path,String token,String filename,String type,byte[] data,boolean chunked)
             throws Exception {
         var body = data == null ? HttpRequest.BodyPublishers.noBody() : chunked

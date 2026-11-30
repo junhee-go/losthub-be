@@ -13,7 +13,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.Semaphore;
 
-/** 원시 이미지 본문의 제한 읽기와 이미지 JSON·바이너리 HTTP 응답을 담당한다. */
+/** 원시 이미지 본문의 제한 읽기와 이미지 JSON·바이너리·삭제 HTTP 응답을 담당한다. */
 public final class PostImageController {
     private final PostImageService service;
     private final JsonResponseWriter writer;
@@ -30,7 +30,9 @@ public final class PostImageController {
     }
 
     /**
-     * 원시 이미지 POST 또는 이미지 목록·바이너리 GET을 처리한다.
+     * 원시 이미지 POST, 이미지 목록·바이너리 GET 또는 개별 DELETE를 처리한다.
+     * <p>DELETE는 본문 없이 처리하며 정리 완료 시 본문 없는 204, 정리 대기 시
+     * 202와 {@code {"status":"DELETING"}}을 반환한다.</p>
      * @param request Bearer 세션과 업로드 시 X-File-Name·Content-Type을 가진 요청
      * @param response HTTP 응답
      * @param callback 완료 콜백
@@ -63,6 +65,14 @@ public final class PostImageController {
                 response.getHeaders().put(HttpHeader.LOCATION, result.url());
                 writer.write(response, callback, 201, result);
             } finally { uploads.release(); }
+        } else if (request.getMethod().equals("DELETE")) {
+            boolean removed = service.delete(session, postId, ChatRequestValues.positiveId(rawImageId));
+            if (removed) {
+                response.setStatus(204);
+                response.write(true, null, callback);
+            } else {
+                writer.write(response, callback, 202, Map.of("status", "DELETING"));
+            }
         } else if (rawImageId == null) {
             writer.write(response, callback, 200, Map.of("images", service.list(session, postId)));
         } else {
