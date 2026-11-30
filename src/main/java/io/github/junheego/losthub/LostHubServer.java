@@ -76,7 +76,7 @@ public final class LostHubServer {
                     requestReader, responseWriter, clock);
             ChatRoomService chatRoomService = new ChatRoomService(
                     database.dataSource(), sessionResolver,
-                    new PostChatRepository(), new ChatRoomRepository()
+                    new PostChatRepository(), new ChatRoomRepository(), users
             );
             ChatRoomController chatRoomController = new ChatRoomController(chatRoomService, responseWriter);
             ChatHistoryService chatHistoryService = new ChatHistoryService(

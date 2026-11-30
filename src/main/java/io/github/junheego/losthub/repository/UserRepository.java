@@ -10,6 +10,23 @@ public final class UserRepository {
     public UserRepository() { }
 
     /**
+     * 표시용 회원 아이디만 조회하며 비밀번호 해시는 읽지 않는다.
+     *
+     * @param connection 서비스 소유 연결
+     * @param id 회원 ID
+     * @return 표시용 회원 아이디, 회원 정보가 없으면 빈 값
+     * @throws SQLException 조회 실패 시
+     */
+    public Optional<String> findUsernameById(Connection connection, long id) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement("SELECT username FROM users WHERE id = ?")) {
+            statement.setLong(1, id);
+            try (ResultSet result = statement.executeQuery()) {
+                return result.next() ? Optional.of(result.getString("username")) : Optional.empty();
+            }
+        }
+    }
+
+    /**
      * 정규화한 아이디로 조회한다.
      *
      * @param connection 서비스 소유 연결

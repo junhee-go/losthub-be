@@ -18,9 +18,12 @@ public final class ChatHistoryRepository {
     private static final String ROOM_SELECT = """
             SELECT r.id, r.post_id, r.inquirer_id, r.created_at,
                    p.author_id, p.status, p.deleted_at,
+                   author.username AS author_username, inquirer.username AS inquirer_username,
                    m.id AS last_id, m.sender_id AS last_sender_id,
                    m.content AS last_content, m.created_at AS last_created_at
             FROM chat_rooms r JOIN posts p ON p.id = r.post_id
+            LEFT JOIN users author ON author.id = p.author_id
+            LEFT JOIN users inquirer ON inquirer.id = r.inquirer_id
             LEFT JOIN chat_messages m ON m.id = (
                 SELECT MAX(latest.id) FROM chat_messages latest WHERE latest.room_id = r.id
             )
@@ -141,6 +144,7 @@ public final class ChatHistoryRepository {
                 resultSet.getTimestamp("last_created_at").toInstant());
         boolean readOnly = !"ACTIVE".equals(resultSet.getString("status"))
                 || resultSet.getTimestamp("deleted_at") != null;
-        return new ChatRoomOverview(room, resultSet.getLong("author_id"), readOnly, last);
+        return new ChatRoomOverview(room, resultSet.getLong("author_id"), readOnly, last,
+                resultSet.getString("author_username"), resultSet.getString("inquirer_username"));
     }
 }
