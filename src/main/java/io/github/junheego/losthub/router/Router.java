@@ -161,8 +161,10 @@ public final class Router extends Handler.Abstract {
         Matcher imagePath = POST_IMAGES_PATH.matcher(path);
         if (postImageController != null && imagePath.matches()) {
             boolean collection = imagePath.group(2) == null;
-            if (!HttpMethod.GET.is(request.getMethod()) && !(collection && HttpMethod.POST.is(request.getMethod()))) {
-                response.getHeaders().put(HttpHeader.ALLOW, collection ? "GET, POST" : "GET");
+            if (!HttpMethod.GET.is(request.getMethod())
+                    && !(collection && HttpMethod.POST.is(request.getMethod()))
+                    && !(!collection && HttpMethod.DELETE.is(request.getMethod()))) {
+                response.getHeaders().put(HttpHeader.ALLOW, collection ? "GET, POST" : "GET, DELETE");
                 responseWriter.write(response, callback, 405, new ErrorResponse("METHOD_NOT_ALLOWED", "허용되지 않은 HTTP method입니다."));
                 return;
             }

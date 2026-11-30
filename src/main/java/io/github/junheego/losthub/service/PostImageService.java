@@ -150,7 +150,43 @@ public final class PostImageService implements AutoCloseable {
     }
 
     /**
-     * 미완료 15분 경과 예약과 삭제 실패를 최대 30개씩 정리한다. READY는 삭제하지 않는다.
+     * 작성자가 진행 중인 게시글의 기존 이미지를 삭제한다.
+     *
+     * <p>게시글 다음 이미지 순으로 잠근 뒤 READY를 DELETING으로 바꾸고 먼저 커밋한다.
+     * 이후 목록과 신규 조회에서 숨기고 객체를 삭제한다. 객체와 메타데이터 정리가 끝나야
+     * 슬롯을 반환하며, 실패하면 DELETING을 보존해 주기 정리 또는 동일 요청으로 재시도한다.
+     * 진행 중 업로드인 PENDING은 삭제하지 않는다. 이미 정리된 이미지는 없는 이미지로 처리한다.</p>
+     * @param sessionId 비밀 서버 세션
+     * @param postId 양수 게시글 ID
+     * @param imageId 해당 게시글의 양수 이미지 ID
+     * @return 객체와 메타데이터 정리가 완료되면 참, 정리 대기 중이면 거짓
+     * @throws SQLException 삭제 의도를 저장하기 전 DB 처리 또는 커밋 실패 시
+     * @throws ApplicationException 인증·작성자·게시글 상태·이미지·저장소 설정 검사 실패 시
+     */
+    public boolean delete(String sessionId, long postId, long imageId) throws SQLException {
+        long user = authentication.requireUserId(sessionId);
+        if (imageId <= 0) throw new ApplicationException(INVALID_REQUEST, "이미지 ID는 양수여야 합니다.");
+        transaction(c -> {
+            writable(c, postId, user, "삭제");
+            var image = images.find(c, imageId, true).orElseThrow(PostImageService::missingImage);
+            if (image.postId() != postId || !(image.state().equals("READY") || image.state().equals("DELETING"))) {
+                throw missingImage();
+            }
+            if (!storage.configured()) throw unavailable();
+            images.state(c, imageId, "DELETING");
+            return null;
+        });
+        try {
+            cleanup(imageId);
+            return true;
+        } catch (IOException | SQLException deferred) {
+            System.err.println("Image deletion deferred; stored metadata will be retried.");
+            return false;
+        }
+    }
+
+    /**
+     * 미완료 15분 경과 예약과 업로드 보상·사용자 삭제 대기를 최대 30개씩 정리한다. READY는 삭제하지 않는다.
      * @throws SQLException 정리 대상 조회 실패 시
      */
     public void cleanupExpired() throws SQLException {
@@ -204,9 +240,13 @@ public final class PostImageService implements AutoCloseable {
     }
 
     private void writable(Connection c, long id, long user) throws SQLException {
+        writable(c, id, user, "추가");
+    }
+
+    private void writable(Connection c, long id, long user, String operation) throws SQLException {
         var post = readable(c, id);
-        if (post.authorId() != user) throw new ApplicationException(POST_ACCESS_DENIED, "게시글 작성자만 이미지를 추가할 수 있습니다.");
-        if (!post.allowsNewRoom()) throw new ApplicationException(POST_NOT_ACTIVE, "완료된 게시글에는 이미지를 추가할 수 없습니다.");
+        if (post.authorId() != user) throw new ApplicationException(POST_ACCESS_DENIED, "게시글 작성자만 이미지를 " + operation + "할 수 있습니다.");
+        if (!post.allowsNewRoom()) throw new ApplicationException(POST_NOT_ACTIVE, "완료된 게시글에는 이미지를 " + operation + "할 수 없습니다.");
     }
 
     private <T> T transaction(Work<T> work) throws SQLException {

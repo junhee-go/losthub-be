@@ -91,6 +91,17 @@ class InfrastructureIntegrationTest {
             assertEquals(3,memory.objects.size());
             assertThrows(java.sql.SQLException.class,()->execute("INSERT INTO post_images(post_id,slot_no,object_key,content_type,byte_size,state) VALUES(20,4,'invalid','image/png',1,'READY')"));
             assertThrows(java.sql.SQLException.class,()->execute("INSERT INTO post_images(post_id,slot_no,object_key,content_type,byte_size,state) VALUES(20,1,'oversized','image/png',5242881,'READY')"));
+            long removed = images.list("author",10).get(0).imageId();
+            memory.failDelete = true;
+            assertFalse(images.delete("author",10,removed));
+            assertEquals(2,images.list("inquirer",10).size());
+            assertEquals(IMAGE_NOT_FOUND,assertThrows(ApplicationException.class,
+                    ()->images.read("author",10,removed)).reason());
+            memory.failDelete = false;
+            assertTrue(images.delete("author",10,removed));
+            assertEquals(2,memory.objects.size());
+            images.upload("author",10,"replacement.png","image/png",PostImageFixture.image("png"));
+            assertEquals(3,images.list("inquirer",10).size());
             execute("UPDATE posts SET deleted_at=CURRENT_TIMESTAMP WHERE id=10");
             assertEquals(POST_NOT_FOUND,assertThrows(ApplicationException.class,()->images.list("author",10)).reason());
         }
