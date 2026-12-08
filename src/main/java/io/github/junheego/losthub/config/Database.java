@@ -37,6 +37,15 @@ public final class Database implements AutoCloseable {
         return open(config, DEFAULT_MIGRATION_LOCATION);
     }
 
+    /**
+     * 지정한 위치의 마이그레이션을 적용한 연결 풀을 연다. 실패 시 생성한 풀을 닫는다.
+     * @param config 데이터베이스 연결 설정
+     * @param migrationLocation Flyway 마이그레이션 위치
+     * @return 마이그레이션을 완료한 데이터베이스 생명주기 객체
+     * @throws NullPointerException config가 null인 경우
+     * @throws IllegalArgumentException 마이그레이션 위치가 없거나 공백인 경우
+     * @throws RuntimeException 연결 풀 생성 또는 마이그레이션에 실패한 경우
+     */
     static Database open(DatabaseConfig config, String migrationLocation) {
         Objects.requireNonNull(config, "config");
         if (migrationLocation == null || migrationLocation.isBlank()) {
