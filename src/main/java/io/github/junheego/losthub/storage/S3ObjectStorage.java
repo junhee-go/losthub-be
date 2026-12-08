@@ -42,6 +42,12 @@ public final class S3ObjectStorage implements ObjectStorage {
      */
     public static ObjectStorage fromEnvironment() { return fromEnvironment(System.getenv()); }
 
+    /**
+     * 주입된 Railway AWS 환경변수로 HTTPS S3 호환 저장소를 구성한다.
+     * @param env 필수 AWS 설정과 선택적 AWS_S3_URL_STYLE(virtual 또는 path)을 가진 환경변수
+     * @return 필수 변수가 모두 없으면 비활성 저장소, 모두 유효하면 S3 호환 저장소
+     * @throws IllegalArgumentException 필수 값이 일부만 있거나 공백이거나 엔드포인트·URL 방식이 잘못된 경우
+     */
     static ObjectStorage fromEnvironment(Map<String, String> env) {
         long present = java.util.Arrays.stream(NAMES).filter(env::containsKey).count();
         if (present == 0) {

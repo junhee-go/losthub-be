@@ -21,6 +21,14 @@ public final class DatabaseConfig {
     private final String username;
     private final String password;
 
+    /**
+     * JDBC 연결 설정을 생성한다. 비밀번호의 빈 문자열은 허용하지만 null은 거부한다.
+     * @param jdbcUrl 비어 있지 않은 JDBC URL
+     * @param username 비어 있지 않은 데이터베이스 사용자 이름
+     * @param password 데이터베이스 비밀번호, 로그나 외부 응답에 노출하지 않아야 한다
+     * @throws IllegalArgumentException URL 또는 사용자 이름이 없거나 공백인 경우
+     * @throws NullPointerException 비밀번호가 null인 경우
+     */
     DatabaseConfig(String jdbcUrl, String username, String password) {
         this.jdbcUrl = requireNonBlank(jdbcUrl, "JDBC URL");
         this.username = requireNonBlank(username, "Database username");
@@ -37,6 +45,13 @@ public final class DatabaseConfig {
         return fromEnvironment(System.getenv());
     }
 
+    /**
+     * 주입된 환경변수에서 필수 MySQL 설정과 유효한 포트를 읽어 JDBC URL을 구성한다.
+     * @param environment MYSQLHOST, MYSQLPORT, MYSQLDATABASE, MYSQLUSER, MYSQLPASSWORD를 가진 환경변수
+     * @return MySQL 연결 설정
+     * @throws NullPointerException 환경변수 맵이 null인 경우
+     * @throws IllegalArgumentException 필수 값이 없거나 공백이거나 포트가 1~65535 정수가 아닌 경우
+     */
     static DatabaseConfig fromEnvironment(Map<String, String> environment) {
         Objects.requireNonNull(environment, "environment");
         String host = requireEnvironmentVariable(environment, HOST_VARIABLE);
@@ -49,14 +64,26 @@ public final class DatabaseConfig {
         return new DatabaseConfig(jdbcUrl, username, password);
     }
 
+    /**
+     * 연결 풀에 전달할 JDBC URL을 반환한다.
+     * @return JDBC 연결 URL
+     */
     String jdbcUrl() {
         return jdbcUrl;
     }
 
+    /**
+     * 연결 풀에 전달할 데이터베이스 사용자 이름을 반환한다.
+     * @return 데이터베이스 사용자 이름
+     */
     String username() {
         return username;
     }
 
+    /**
+     * 연결 풀에 전달할 비밀번호를 반환한다. 반환값을 로그나 외부 응답에 노출하지 않아야 한다.
+     * @return 데이터베이스 비밀번호
+     */
     String password() {
         return password;
     }
